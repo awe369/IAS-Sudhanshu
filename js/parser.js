@@ -23,8 +23,9 @@ const pad4 = (arr) => { const a = (arr || []).map((x) => (x == null ? '' : Strin
 
 /** Builds a normalised item from raw English / Hindi parts. */
 export function makeItem({ qEn = '', oEn, qHi = '', oHi, answer = null, expEn = '', expHi = '', section = '' }) {
-  qEn = String(qEn || '').trim();
-  qHi = String(qHi || '').trim();
+  const clean = (v) => String(v || '').replace(/\[object Object\]/g, '').trim(); // never keep a broken stringified object
+  qEn = clean(qEn);
+  qHi = clean(qHi);
   oEn = pad4(oEn);
   oHi = pad4(oHi);
   const hasEn = !!qEn || oEn.some(Boolean);
@@ -49,7 +50,7 @@ export function checkItems(items) {
   const w = [];
   items.forEach((q, i) => {
     const n = i + 1;
-    if (!q.text) w.push(`Q${n}: question text is empty.`);
+    if (!q.text) w.push(`Q${n}: question text is empty. If this test was imported earlier, upload the questions again.`);
     const filled = q.options.filter(Boolean).length;
     if (filled < 4) w.push(`Q${n}: only ${filled} of 4 options found.`);
     if (!q.answer) w.push(`Q${n}: no answer given.`);

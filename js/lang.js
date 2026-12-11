@@ -27,12 +27,13 @@ export function richText(text) {
   return html`${parts}`;
 }
 
+const bad = (v) => String(v || '').replace(/\[object Object\]/g, '').trim(); // heals tests saved by an old import bug
 const differs = (a, b) => !!a && !!b && a !== b;
 
 /** Which languages exist in a question list. */
 export function langAvail(items) {
   const hi = items.some((q) => q.textHi);
-  const en = items.some((q) => q.text && q.text !== q.textHi);
+  const en = items.some((q) => bad(q.text) && bad(q.text) !== q.textHi);
   return { hi, en, both: hi && en };
 }
 
@@ -43,7 +44,7 @@ export function resolveLang(pref, av) {
 }
 
 export function stemView(q, lang) {
-  const en = q.text || '';
+  const en = bad(q.text);
   const hi = q.textHi || '';
   if (lang === 'both' && differs(en, hi)) return html`<div class="q-en">${richText(en)}</div><div class="q-hi">${richText(hi)}</div>`;
   if (lang === 'hi' && hi) return html`<div class="q-hi">${richText(hi)}</div>`;

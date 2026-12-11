@@ -275,3 +275,9 @@ test('20 richText renders pipe lines as a table and escapes HTML', () => {
   assert.ok(out.startsWith('Match:'));
   assert.ok(out.includes('Code:'));
 });
+
+test('21 makeItem drops a stringified [object Object] stem', () => {
+  const it = makeItem({ qEn: '[object Object]', oEn: ['a', 'b', 'c', 'd'], qHi: 'प्रश्न?', oHi: ['क', 'ख', 'ग', 'घ'] });
+  assert.ok(!it.text.includes('object'));
+  assert.equal(it.textHi, 'प्रश्न?');
+});
