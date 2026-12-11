@@ -203,6 +203,11 @@ onAuthStateChanged(auth, async (user) => {
     route();
     return;
   }
+  if (user.isAnonymous || !user.email) {
+    // Leftover guest session from the old portal: it has no e-mail, so it cannot be approved. Clear it.
+    try { await signOut(auth); } catch (e) { logError('signOut anon', e); }
+    return;
+  }
   const isAdmin = isAdminEmail(user.email) && (user.emailVerified !== false);
   try {
     const profile = await ensureUserProfile(user, takePendingName());
