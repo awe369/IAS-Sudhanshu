@@ -2,6 +2,31 @@
 // Questions may carry English (text/options) and Hindi (textHi/optionsHi).
 import { html } from './util.js';
 
+/**
+ * Question text → safe HTML. Lines starting with "|" become a table (used for matching-type
+ * questions); everything else stays plain text with line breaks preserved.
+ */
+export function richText(text) {
+  const lines = String(text || '').split('\n');
+  const parts = [];
+  let buf = [];
+  let tbl = [];
+  const flushText = () => { if (buf.length) { const t = buf.join('\n').replace(/^\n+|\n+$/g, ''); if (t) parts.push(html`${t}`); buf = []; } };
+  const flushTable = () => {
+    if (!tbl.length) return;
+    const rows = tbl.map((l) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim()))
+      .filter((r) => !r.every((c) => /^:?-{2,}:?$/.test(c) || c === ''));
+    tbl = [];
+    if (!rows.length) return;
+    parts.push(html`<table class="q-table"><thead><tr>${rows[0].map((c) => html`<th>${c}</th>`)}</tr></thead><tbody>${rows.slice(1).map((r) => html`<tr>${r.map((c) => html`<td>${c}</td>`)}</tr>`)}</tbody></table>`);
+  };
+  for (const line of lines) {
+    if (/^\s*\|.*\|\s*$/.test(line)) { flushText(); tbl.push(line); } else { flushTable(); buf.push(line); }
+  }
+  flushText(); flushTable();
+  return html`${parts}`;
+}
+
 const differs = (a, b) => !!a && !!b && a !== b;
 
 /** Which languages exist in a question list. */
@@ -20,9 +45,9 @@ export function resolveLang(pref, av) {
 export function stemView(q, lang) {
   const en = q.text || '';
   const hi = q.textHi || '';
-  if (lang === 'both' && differs(en, hi)) return html`<div class="q-en">${en}</div><div class="q-hi">${hi}</div>`;
-  if (lang === 'hi' && hi) return html`<div class="q-hi">${hi}</div>`;
-  return html`<div class="q-en">${en || hi}</div>`;
+  if (lang === 'both' && differs(en, hi)) return html`<div class="q-en">${richText(en)}</div><div class="q-hi">${richText(hi)}</div>`;
+  if (lang === 'hi' && hi) return html`<div class="q-hi">${richText(hi)}</div>`;
+  return html`<div class="q-en">${richText(en || hi)}</div>`;
 }
 
 export const hasOption = (q, i) => !!(q.options?.[i] || q.optionsHi?.[i]);

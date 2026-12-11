@@ -10,7 +10,7 @@ import {
   checkItems, csvTemplate, AI_PROMPT, hasHindi,
 } from '../parser.js';
 import { readSpreadsheet } from '../spreadsheet.js';
-import { langAvail } from '../lang.js';
+import { langAvail, richText } from '../lang.js';
 import {
   MARKING_PRESETS, DEFAULT_INSTRUCTIONS, OPTION_KEYS, PDF_MAX_BYTES, MAX_QUESTIONS,
 } from '../config.js';
@@ -473,7 +473,7 @@ export async function renderExamEditor(root, params, ctx) {
       <div class="q-preview mt-2">${items.map((q, i) => html`
         <div class="item">
           <div class="row between" style="align-items:flex-start;flex-wrap:nowrap">
-            <div class="pre" style="font-weight:600;flex:1">${q.section ? html`<span class="badge violet" style="margin-right:6px">${q.section}</span>` : ''}Q${i + 1}. ${pickT(q) || html`<span style="color:var(--bad)">[empty]</span>`}</div>
+            <div class="pre" style="font-weight:600;flex:1">${q.section ? html`<span class="badge violet" style="margin-right:6px">${q.section}</span>` : ''}Q${i + 1}. ${pickT(q) ? richText(pickT(q)) : html`<span style="color:var(--bad)">[empty]</span>`}</div>
             <select class="select" style="width:auto;height:32px" data-ans="${i}" aria-label="Answer for question ${i + 1}">
               <option value="">Answer?</option>${OPTION_KEYS.map((k) => html`<option value="${k}" ${q.answer === k ? 'selected' : ''}>${k.toUpperCase()}</option>`)}
             </select>

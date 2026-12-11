@@ -508,6 +508,7 @@ body.exam-mode { background: #eef1f7; }
 .key-grid .omr-row { padding: 3px 4px; }
 .key-grid .bubble { width: 28px; height: 28px; font-size: 11px; }
 .dropzone {
+  display: block; position: relative;
   border: 2px dashed var(--border-strong); border-radius: 14px; padding: 26px; text-align: center; background: var(--surface-2);
   cursor: pointer; transition: border-color .15s, background .15s;
 }
@@ -589,4 +590,22 @@ body.exam-mode { background: #eef1f7; }
 @media (max-width: 760px) {
   .rb-tools #fs-minus, .rb-tools #fs-plus { display: none; }
   #instr-btn { display: none; }
+}
+
+/* rich question text: tables (matching type) */
+.q-table { border-collapse: collapse; margin: 10px 0; font-size: .95em; white-space: normal; max-width: 100%; }
+.q-table th, .q-table td { border: 1px solid var(--border-strong); padding: 6px 12px; text-align: left; vertical-align: top; }
+.q-table th { background: var(--surface-2); font-weight: 700; }
+.q-scroll { overflow-x: auto; }
+
+/* phone: keep Submit always visible */
+@media (max-width: 760px) {
+  .runner-bar { flex-wrap: wrap; row-gap: 8px; }
+  .runner-bar .grow { flex: 1 1 0; min-width: 0; }
+  .runner-bar .timer, .runner-bar #submit-top { flex-shrink: 0; }
+  #submit-top { padding: 0 14px; }
+  .runner-bar #fs-btn, .runner-bar .save-state { display: none; }
+  .rb-tools { order: 9; flex: 1 1 100%; justify-content: flex-end; }
+  .rb-tools .rb-select { flex: 1; }
+  .rb-tools #fs-minus, .rb-tools #fs-plus { display: inline-flex; }
 }
