@@ -2,7 +2,8 @@ import { session } from '../session.js';
 import { getExam, getReview, getAttempt, getQuestions } from '../db.js';
 import { scoreAttempt } from '../scoring.js';
 import { OPTION_KEYS } from '../config.js';
-import { html, setHTML, $, $$, fmtNum, fmtDateTime, logError, fmtMarking,
+import { langAvail, resolveLang, stemView, optView, hasOption, expView, LANG_LABEL } from '../lang.js';
+import { html, setHTML, $, $$, fmtNum, fmtDateTime, logError, fmtMarking, readJSON, writeJSON,
 } from '../util.js';
 
 export async function renderResult(root, { id }) {
@@ -39,6 +40,8 @@ export async function renderResult(root, { id }) {
   const top = rows[0]?.score;
 
   let filter = 'all';
+  const av = langAvail(questions);
+  let lang = resolveLang(readJSON('portal.lang', 'en'), av);
 
   function reviewList() {
     if (!key || !attempt) return '';
@@ -76,14 +79,14 @@ export async function renderResult(root, { id }) {
 
     return html`${list.map(({ i, k, a, status }) => {
       const q = questions[i] || { text: '', options: [] };
-      const exp = (solutions.explanations || [])[i];
+      const exp = expView((solutions.explanations || [])[i], (solutions.explanationsHi || [])[i], lang);
       return html`
         <div class="review-item">
           <div class="row between"><strong>Question ${i + 1}</strong>${tag(status)}</div>
-          <div class="q-text mt-1" style="font-size:15px">${q.text}</div>
-          <div class="options">${OPTION_KEYS.map((o, oi) => (q.options[oi] ? html`
+          <div class="q-text mt-1" style="font-size:15px">${q.section ? html`<span class="badge violet" style="margin-bottom:6px">${q.section}</span>` : ''}${stemView(q, lang)}</div>
+          <div class="options">${OPTION_KEYS.map((o, oi) => (hasOption(q, oi) ? html`
             <div class="option ${o === k ? 'correct' : o === a ? 'wrong' : ''}">
-              <span class="key">${o}</span><span>${q.options[oi]}${o === a ? html` <span class="small muted">(your answer)</span>` : ''}</span>
+              <span class="key">${o}</span><span class="o-wrap">${optView(q, oi, lang)}${o === a ? html` <span class="small muted">(your answer)</span>` : ''}</span>
             </div>` : ''))}</div>
           ${exp ? html`<div class="explain"><strong>Explanation: </strong>${exp}</div>` : ''}
         </div>`;
@@ -130,6 +133,7 @@ export async function renderResult(root, { id }) {
           ${key ? html`
             <div class="card">
               <div class="card-head">
+                ${av.both ? html`<div class="seg" role="tablist" style="margin-right:12px">${['en', 'hi', 'both'].map((l) => html`<button class="${lang === l ? 'active' : ''}" data-lang="${l}">${LANG_LABEL[l]}</button>`)}</div>` : ''}
                 <div class="seg" role="tablist">
                   ${[['all', 'All'], ['correct', 'Correct'], ['wrong', 'Wrong'], ['skipped', 'Not answered']].map(([v, l]) => html`
                     <button class="${filter === v ? 'active' : ''}" data-f="${v}">${l}</button>`)}
@@ -138,6 +142,9 @@ export async function renderResult(root, { id }) {
               <div id="review">${reviewList()}</div>
             </div>` : html`<div class="alert info">The admin has chosen not to show the answer key for this test.</div>`}` : ''}
       </div>`);
+    $$('[data-lang]', root).forEach((b) => {
+      b.onclick = () => { lang = b.dataset.lang; writeJSON('portal.lang', lang); draw(); };
+    });
     $$('[data-f]', root).forEach((b) => {
       b.onclick = () => {
         filter = b.dataset.f;

@@ -66,6 +66,8 @@ export function normExam(snap) {
     resultsPublished: !!d.resultsPublished,
     showSolutions: d.showSolutions !== false,
     hasKey: !!d.hasKey,
+    hasEn: d.hasEn !== false,
+    hasHi: !!d.hasHi,
     createdAt: toMillis(d.createdAt),
     updatedAt: toMillis(d.updatedAt),
   };
@@ -206,6 +208,8 @@ export async function saveExamDoc(id, data, isNew) {
     visibleTo: data.status === 'published' ? data.allowedUids : [],
     showSolutions: data.showSolutions !== false,
     hasKey: !!data.hasKey,
+    hasEn: data.hasEn !== false,
+    hasHi: !!data.hasHi,
     updatedAt: serverTimestamp(),
   };
   if (isNew) {
@@ -240,7 +244,13 @@ export function endExamNow(exam) {
 // ── paper content ────────────────────────────────────────────────────────────
 export async function saveQuestions(examId, items) {
   await setDoc(contentRef(examId, 'questions'), {
-    items: items.map((q) => ({ text: q.text, options: q.options.slice(0, 4) })),
+    items: items.map((q) => ({
+      text: q.text,
+      options: q.options.slice(0, 4),
+      textHi: q.textHi || '',
+      optionsHi: (q.optionsHi || ['', '', '', '']).slice(0, 4),
+      section: q.section || '',
+    })),
     updatedAt: serverTimestamp(),
   });
 }
@@ -250,19 +260,20 @@ export async function getQuestions(examId) {
   return s.exists() ? (s.data().items || []) : [];
 }
 
-export async function saveKey(examId, answers, explanations) {
+export async function saveKey(examId, answers, explanations, explanationsHi) {
   await setDoc(keyRef(examId), {
     answers: answers.map((a) => a || null),
     explanations: (explanations || []).map((e) => e || ''),
+    explanationsHi: (explanationsHi || []).map((e) => e || ''),
     updatedAt: serverTimestamp(),
   });
 }
 
 export async function getKey(examId) {
   const s = await getDoc(keyRef(examId));
-  if (!s.exists()) return { answers: [], explanations: [] };
+  if (!s.exists()) return { answers: [], explanations: [], explanationsHi: [] };
   const d = s.data();
-  return { answers: d.answers || [], explanations: d.explanations || [] };
+  return { answers: d.answers || [], explanations: d.explanations || [], explanationsHi: d.explanationsHi || [] };
 }
 
 export async function getPaperMeta(examId) {
@@ -389,8 +400,13 @@ export async function publishResults(exam, rows, key) {
     generatedAt: serverTimestamp(),
   });
   await setDoc(reviewRef(exam.id, 'solutions'), exam.showSolutions
-    ? { answers: key.answers.map((a) => a || null), explanations: key.explanations.map((e) => e || ''), hidden: false }
-    : { answers: [], explanations: [], hidden: true });
+    ? {
+      answers: key.answers.map((a) => a || null),
+      explanations: key.explanations.map((e) => e || ''),
+      explanationsHi: (key.explanationsHi || []).map((e) => e || ''),
+      hidden: false,
+    }
+    : { answers: [], explanations: [], explanationsHi: [], hidden: true });
   await updateDoc(examRef(exam.id), { resultsPublished: true, updatedAt: serverTimestamp() });
 }
 
@@ -400,7 +416,7 @@ export async function getReview(examId) {
   const [lb, sol] = await Promise.all([getDoc(reviewRef(examId, 'leaderboard')), getDoc(reviewRef(examId, 'solutions'))]);
   return {
     leaderboard: lb.exists() ? lb.data() : { rows: [], maxScore: 0, total: 0 },
-    solutions: sol.exists() ? sol.data() : { answers: [], explanations: [], hidden: true },
+    solutions: sol.exists() ? sol.data() : { answers: [], explanations: [], explanationsHi: [], hidden: true },
   };
 }
 

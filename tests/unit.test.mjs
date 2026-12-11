@@ -121,3 +121,127 @@ test('serialize → parse round trip', async () => {
   assert.equal(back[0].explanation, 'Because.\nSecond line.');
   assert.equal(back[1].answer, null);
 });
+
+// ── bilingual / import ───────────────────────────────────────────────────────
+import { serializeQuestions } from '../js/parser.js';
+import { parseCsv, parseCsvQuestions, parseJsonQuestions, csvTemplate, normalizeAnswer, makeItem, isHindi, rowsToItems } from '../js/parser.js';
+
+test('pasted text with a Hindi block, sections and Hindi explanation', () => {
+  const { items, warnings } = parseQuestions(`Section: Polity
+Q1. Who is the Chairman of the Rajya Sabha?
+(a) President (b) Vice-President (c) Speaker (d) PM
+Hindi: राज्य सभा का सभापति कौन है?
+(a) राष्ट्रपति (b) उपराष्ट्रपति (c) अध्यक्ष (d) प्रधानमंत्री
+Answer: b
+Explanation: Article 89.
+Explanation-Hindi: अनुच्छेद 89।
+
+Section: Geography
+Q2. Longest river of India?
+a) Ganga
+b) Godavari
+c) Indus
+d) Yamuna
+हिंदी: भारत की सबसे लंबी नदी?
+a) गंगा
+b) गोदावरी
+c) सिंधु
+d) यमुना
+Ans: a`);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].section, 'Polity');
+  assert.equal(items[0].text, 'Who is the Chairman of the Rajya Sabha?');
+  assert.equal(items[0].textHi, 'राज्य सभा का सभापति कौन है?');
+  assert.deepEqual(items[0].optionsHi, ['राष्ट्रपति', 'उपराष्ट्रपति', 'अध्यक्ष', 'प्रधानमंत्री']);
+  assert.equal(items[0].answer, 'b');
+  assert.equal(items[0].explanation, 'Article 89.');
+  assert.equal(items[0].explanationHi, 'अनुच्छेद 89।');
+  assert.equal(items[1].section, 'Geography');
+  assert.equal(items[1].optionsHi[1], 'गोदावरी');
+  assert.equal(items[1].answer, 'a');
+  assert.deepEqual(warnings, []);
+});
+
+test('Hindi-only question is detected and stored in both slots', () => {
+  const { items } = parseQuestions(`Q1. भारत की राजधानी क्या है?
+(a) दिल्ली (b) मुंबई (c) कोलकाता (d) चेन्नई
+Answer: a`);
+  assert.equal(items[0].text, 'भारत की राजधानी क्या है?');
+  assert.equal(items[0].textHi, items[0].text);
+  assert.equal(items[0].optionsHi[0], 'दिल्ली');
+});
+
+test('English statements starting with "Hindi" do not trigger a language switch', () => {
+  const { items } = parseQuestions(`Q1. Statement:
+Hindi - is an official language.
+Which is true?
+(a) 1 (b) 2 (c) 3 (d) 4
+Answer: a`);
+  assert.equal(items.length, 1);
+  assert.match(items[0].text, /Hindi - is an official language/);
+  assert.equal(items[0].textHi, '');
+});
+
+test('bilingual serialize → parse round trip keeps everything', () => {
+  const src = [{ text: 'Q?', options: ['1', '2', '3', '4'], textHi: 'प्रश्न?', optionsHi: ['क', 'ख', 'ग', 'घ'], answer: 'd', explanation: 'e', explanationHi: 'व्', section: 'S1' },
+    { text: 'Only English', options: ['a', 'b', 'c', 'd'], textHi: '', optionsHi: ['', '', '', ''], answer: 'a', explanation: '', explanationHi: '', section: 'S1' }];
+  const back = parseQuestions(serializeQuestions(src)).items;
+  assert.equal(back.length, 2);
+  assert.deepEqual(back[0], src[0]);
+  assert.deepEqual(back[1], src[1]);
+});
+
+test('CSV: quotes, newlines inside cells, BOM, semicolons, Hindi', () => {
+  const csv = '﻿question_en,a_en,b_en,c_en,d_en,question_hi,a_hi,b_hi,c_hi,d_hi,answer\r\n"Line1\nLine2, with comma","say ""hi""",b,c,d,प्रश्न,क,ख,ग,घ,A\r\n';
+  const r = parseCsvQuestions(csv);
+  assert.equal(r.error, null);
+  assert.equal(r.items[0].text, 'Line1\nLine2, with comma');
+  assert.equal(r.items[0].options[0], 'say "hi"');
+  assert.equal(r.items[0].optionsHi[3], 'घ');
+  assert.equal(r.items[0].answer, 'a');
+  const semi = parseCsvQuestions('question;a;b;c;d;answer\nQ one;1;2;3;4;2');
+  assert.equal(semi.items[0].answer, 'b');
+  assert.equal(semi.items[0].options[2], '3');
+});
+
+test('CSV template round-trips and flags missing pieces', () => {
+  const r = parseCsvQuestions(csvTemplate());
+  assert.equal(r.error, null);
+  assert.equal(r.items.length, 3);
+  assert.equal(r.items[0].textHi, 'राज्य सभा का पदेन सभापति कौन होता है?');
+  assert.equal(r.items[2].textHi, '');
+  assert.equal(r.items[2].text.split('\n').length, 4);
+  assert.deepEqual(r.warnings, []);
+  assert.ok(parseCsvQuestions('foo,bar\n1,2').error);
+  assert.ok(parseCsvQuestions('question,a,b,c,d,answer\nQ,1,2,3,4,z').warnings.some((w) => /could not read the answer/.test(w)));
+});
+
+test('answers in many shapes', () => {
+  assert.deepEqual(['A', '(b)', '3', 'घ', 'c.', '', 'x'].map(normalizeAnswer), ['a', 'b', 'c', 'd', 'c', null, null]);
+});
+
+test('JSON nested (AI output) incl. code fences, flat, and errors', () => {
+  const nested = '```json\n[{"section":"Polity","question":{"en":"Q?","hi":"प्र?"},"options":{"en":["1","2","3","4"],"hi":["क","ख","ग","घ"]},"answer":"b","explanation":{"en":"E","hi":"व्"}},' +
+    '{"question":"Plain","options":["w","x","y","z"],"answer":"c"}]\n```';
+  const r = parseJsonQuestions(nested);
+  assert.equal(r.error, null);
+  assert.equal(r.items.length, 2);
+  assert.equal(r.items[0].textHi, 'प्र?');
+  assert.equal(r.items[0].optionsHi[2], 'ग');
+  assert.equal(r.items[0].explanationHi, 'व्');
+  assert.equal(r.items[1].answer, 'c');
+  assert.equal(r.items[1].textHi, '');
+  const flat = parseJsonQuestions('{"questions":[{"question_en":"Q","a_en":"1","b_en":"2","c_en":"3","d_en":"4","answer":"d"}]}');
+  assert.equal(flat.items[0].answer, 'd');
+  assert.ok(parseJsonQuestions('[{oops').error);
+  assert.ok(parseJsonQuestions('{"a":1}').error);
+});
+
+test('makeItem helpers', () => {
+  assert.ok(isHindi('भारत'));
+  assert.ok(!isHindi('India 1947'));
+  const it = makeItem({ qHi: 'हिंदी', oHi: ['क', 'ख'] });
+  assert.equal(it.text, 'हिंदी');
+  assert.deepEqual(it.options, ['क', 'ख', '', '']);
+  assert.equal(rowsToItems([]).error, 'The file is empty.');
+});
