@@ -83,12 +83,15 @@ export async function renderDashboard(root) {
 
     setHTML(root, html`
       <div class="container">
-        <div class="page-head">
-          <div>
-            <h1>Hello${first ? `, ${first}` : ''} 👋</h1>
-            <p class="sub">${liveCount ? html`<strong style="color:var(--bad)">${plural(liveCount, 'test')} live right now.</strong>` : 'Your assigned tests appear here.'}</p>
+        <section class="hero-band">
+          <h1>${greeting()}${first ? `, ${first}` : ''}</h1>
+          <p>${liveCount ? html`<span class="live-note">${plural(liveCount, 'test')} live right now.</span> Good luck — stay calm and read every option.` : 'Your assigned tests appear here. Practise like it is the real exam.'}</p>
+          <div class="hero-stats">
+            <div class="hero-stat"><b>${liveCount}</b><span>Live now</span></div>
+            <div class="hero-stat"><b>${active.length - liveCount}</b><span>Upcoming</span></div>
+            <div class="hero-stat"><b>${past.length}</b><span>Completed</span></div>
           </div>
-        </div>
+        </section>
         <div class="tabs" role="tablist">
           <button class="${tab === 'active' ? 'active' : ''}" data-tab="active">Live & upcoming (${active.length})</button>
           <button class="${tab === 'past' ? 'active' : ''}" data-tab="past">Completed (${past.length})</button>
@@ -118,4 +121,9 @@ export async function renderDashboard(root) {
   }, 1000);
 
   return () => { unsub(); clearInterval(tick); };
+}
+
+function greeting() {
+  const h = new Date().getHours();
+  return h < 5 ? 'Burning the midnight oil' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }

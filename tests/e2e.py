@@ -36,6 +36,7 @@ def step(msg):
 
 
 def shot(page, name):
+    page.wait_for_timeout(700)  # let entrance animations settle
     page.screenshot(path=os.path.join(args.shots, f'{name}.png'), full_page=False)
 
 
@@ -216,7 +217,7 @@ Q4. Fundamental Duties were added by which amendment?
     page.fill('#f-email', 'ravi@example.com')
     page.fill('#f-pass', 'secret123')
     page.click('#submit-btn')
-    expect(page.get_by_text('Hello, Ravi')).to_be_visible()
+    expect(page.locator('.hero-band h1', has_text=', Ravi')).to_be_visible()
     expect(page.locator('.exam-card')).to_have_count(1)
     expect(page.locator('.exam-card')).to_contain_text('UPSC Prelims Mock 01')
     shot(page, '09-dashboard')
@@ -363,7 +364,7 @@ Q4. Fundamental Duties were added by which amendment?
     page.fill('#f-email', 'ravi@example.com')
     page.fill('#f-pass', 'secret123')
     page.click('#submit-btn')
-    expect(page.get_by_text('Hello, Ravi')).to_be_visible()
+    expect(page.locator('.hero-band h1', has_text=', Ravi')).to_be_visible()
     expect(page.locator('.exam-card', has_text='Quick Check')).to_contain_text('Opens in')
     page.goto(BASE + f'#/exam/{quick_id}')
     expect(page.locator('#cd-m')).to_be_visible()
