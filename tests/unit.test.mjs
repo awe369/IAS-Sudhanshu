@@ -245,3 +245,39 @@ test('makeItem helpers', () => {
   assert.deepEqual(it.options, ['क', 'ख', '', '']);
   assert.equal(rowsToItems([]).error, 'The file is empty.');
 });
+
+// ── UPSC-style question types through the JSON importer ──────────────────────
+import { richText } from '../js/lang.js';
+test('19 JSON: statement, assertion-reason, matching table; labels stripped', () => {
+  const json = JSON.stringify([
+    { section: 'Polity', question: { en: 'Consider the following statements:\n1. A.\n2. B.\nWhich is/are correct?', hi: '' },
+      options: { en: ['(a) 1 only', 'B. 2 only', '1 and 2', 'Neither'], hi: ['', '', '', ''] }, answer: 'c' },
+    { question: { en: 'Statement I: X.\nStatement II: Y.\nWhich one is correct?' },
+      options: ['Both are correct and II explains I', 'Both correct, II does not explain I', 'I correct, II incorrect', 'I incorrect, II correct'], answer: '(b)' },
+    { question: { en: 'Match:\n| List-I | List-II |\n| A. Ganga | 1. Bay |\n| B. Krishna | 2. Delta |\nCode:' },
+      options: ['A-1, B-2', 'A-2, B-1', 'A-1, B-1', 'A-2, B-2'], answer: 'a' },
+  ]);
+  const r = parseJsonQuestions('```json\n' + json + '\n```');
+  assert.equal(r.error, null);
+  assert.equal(r.items.length, 3);
+  assert.deepEqual(r.items[0].options, ['1 only', '2 only', '1 and 2', 'Neither']);
+  assert.equal(r.items[0].answer, 'c');
+  assert.equal(r.items[1].answer, 'b');
+  assert.ok(r.items[2].text.includes('| A. Ganga | 1. Bay |'));
+});
+
+test('20 richText renders pipe lines as a table and escapes HTML', () => {
+  const out = richText('Match:\n| L1 | L2 |\n|---|---|\n| A <b> | 1 |\nCode:').s;
+  assert.ok(out.includes('<table class="q-table">'));
+  assert.ok(out.includes('<th>L1</th>'));
+  assert.ok(out.includes('A &lt;b&gt;'));
+  assert.ok(!out.includes('---'));
+  assert.ok(out.startsWith('Match:'));
+  assert.ok(out.includes('Code:'));
+});
+
+test('21 makeItem drops a stringified [object Object] stem', () => {
+  const it = makeItem({ qEn: '[object Object]', oEn: ['a', 'b', 'c', 'd'], qHi: 'प्रश्न?', oHi: ['क', 'ख', 'ग', 'घ'] });
+  assert.ok(!it.text.includes('object'));
+  assert.equal(it.textHi, 'प्रश्न?');
+});

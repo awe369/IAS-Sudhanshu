@@ -376,6 +376,11 @@ Q4. Fundamental Duties were added by which amendment?
     expect(page.locator('#qtext .q-hi')).to_contain_text('कितना है')
     expect(page.locator('#qtext .q-en')).to_contain_text('2+2')
     shot(page, '21-both-lang')
+    page.set_viewport_size({'width': 360, 'height': 740})
+    box = page.locator('#submit-top').bounding_box()
+    assert box and box['x'] >= 0 and box['x'] + box['width'] <= 360, box
+    shot(page, '21b-both-lang-phone')
+    page.set_viewport_size({'width': 1366, 'height': 860})
     page.click('[data-opt="b"]')
     expect(page.locator('#save-state')).to_contain_text('All answers saved', timeout=6000)
     page.evaluate("(id) => window.__fake.setExamTimes(id, Date.now() - 60000, Date.now() + 2500)", quick_id)

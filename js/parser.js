@@ -23,8 +23,9 @@ const pad4 = (arr) => { const a = (arr || []).map((x) => (x == null ? '' : Strin
 
 /** Builds a normalised item from raw English / Hindi parts. */
 export function makeItem({ qEn = '', oEn, qHi = '', oHi, answer = null, expEn = '', expHi = '', section = '' }) {
-  qEn = String(qEn || '').trim();
-  qHi = String(qHi || '').trim();
+  const clean = (v) => String(v || '').replace(/\[object Object\]/g, '').trim(); // never keep a broken stringified object
+  qEn = clean(qEn);
+  qHi = clean(qHi);
   oEn = pad4(oEn);
   oHi = pad4(oHi);
   const hasEn = !!qEn || oEn.some(Boolean);
@@ -49,7 +50,7 @@ export function checkItems(items) {
   const w = [];
   items.forEach((q, i) => {
     const n = i + 1;
-    if (!q.text) w.push(`Q${n}: question text is empty.`);
+    if (!q.text) w.push(`Q${n}: question text is empty. If this test was imported earlier, upload the questions again.`);
     const filled = q.options.filter(Boolean).length;
     if (filled < 4) w.push(`Q${n}: only ${filled} of 4 options found.`);
     if (!q.answer) w.push(`Q${n}: no answer given.`);
@@ -331,6 +332,9 @@ export const parseCsvQuestions = (text) => rowsToItems(parseCsv(text));
  * or flat with the same column names as the spreadsheet (question_en, a_en, …).
  * Markdown code fences around the JSON are ignored.
  */
+// AI sometimes keeps the option letter: "(a) Krishna", "B. Godavari", "क) कावेरी"
+const stripLabel = (x) => String(x ?? '').replace(/^\s*[(\[]?[a-dA-Dकखगघ][)\].:]\s+/, '').trim();
+
 export function parseJsonQuestions(text) {
   let src = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
   if (!src) return { items: [], warnings: [], error: 'Paste the JSON first.' };
@@ -346,7 +350,7 @@ export function parseJsonQuestions(text) {
   data.forEach((q) => {
     if (!q || typeof q !== 'object') return;
     const c = {};
-    Object.keys(q).forEach((k) => { const ck = canonHeader(k); if (ck) c[ck] = q[k]; });
+    Object.keys(q).forEach((k) => { const ck = canonHeader(k); if (ck && (q[k] === null || typeof q[k] !== 'object')) c[ck] = q[k]; });
     const qq = langPair(q.question ?? q.text ?? q.q);
     if (qq.en && !c.question_en) c.question_en = qq.en;
     if (qq.hi && !c.question_hi) c.question_hi = qq.hi;
@@ -354,7 +358,7 @@ export function parseJsonQuestions(text) {
     if (ex.en && !c.explanation_en) c.explanation_en = ex.en;
     if (ex.hi && !c.explanation_hi) c.explanation_hi = ex.hi;
     const o = q.options ?? q.choices;
-    const optSet = (arr, suffix) => (arr || []).slice(0, 4).forEach((x, i) => { c[`${'abcd'[i]}_${suffix}`] = typeof x === 'object' && x ? (x.text ?? x.en ?? '') : x; });
+    const optSet = (arr, suffix) => (arr || []).slice(0, 4).forEach((x, i) => { c[`${'abcd'[i]}_${suffix}`] = stripLabel(typeof x === 'object' && x ? (x.text ?? x.en ?? '') : x); });
     if (Array.isArray(o)) optSet(o, 'en');
     else if (o && typeof o === 'object') {
       optSet(o.en ?? o.english, 'en');
@@ -385,23 +389,48 @@ export function csvTemplate() {
   return rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
 }
 
-export const AI_PROMPT = `Convert the questions in the attached file into JSON. Output ONLY a valid JSON array, nothing else (no explanation, no markdown).
+export const AI_PROMPT = `You are converting exam questions (for example UPSC / PCS / SSC previous-year papers) into JSON for an exam portal. Output ONLY one valid JSON array. No explanation, no markdown fences, no text before or after.
 
-One object per question, exactly in this shape:
+Each question is ONE object in exactly this shape:
 {
-  "section": "subject name, or empty string",
+  "section": "subject or paper name, or \\"\\"",
   "question": { "en": "English question text", "hi": "Hindi question text" },
-  "options": { "en": ["option A", "option B", "option C", "option D"], "hi": ["विकल्प क", "विकल्प ख", "विकल्प ग", "विकल्प घ"] },
+  "options": { "en": ["A text", "B text", "C text", "D text"], "hi": ["क text", "ख text", "ग text", "घ text"] },
   "answer": "a" | "b" | "c" | "d" | null,
   "explanation": { "en": "", "hi": "" }
 }
 
-Rules:
-- Keep numbered statements (1., 2., 3.) inside the question text, separated by \\n line breaks.
-- Do NOT put the option letters (a, b, c, d) inside the option text.
-- If the paper is bilingual, fill both "en" and "hi". If it has only one language, put "" for the other ("hi": "" and "hi": ["","","",""]).
-- If an answer key is given separately, match answers by question number. If unknown, use null.
-- Keep every question; do not summarise or skip any.`;
+HOW TO WRITE DIFFERENT QUESTION TYPES (inside the "question" string, use \\n for line breaks):
+
+1. Statement type ("Consider the following statements ... Which is/are correct?")
+   Put the lead-in, every numbered statement, and the final ask in "question", one per line:
+   "Consider the following statements:\\n1. First statement.\\n2. Second statement.\\n3. Third statement.\\nWhich of the statements given above is/are correct?"
+   Options stay exactly as printed, e.g. "1 and 2 only", "2 and 3 only", "1, 2 and 3", "None of the above".
+
+2. Assertion-Reason
+   "Statement I: ....\\nStatement II: ....\\nWhich one of the following is correct in respect of the above statements?"
+   (or "Assertion (A): ....\\nReason (R): ...."). Options are the long printed sentences, copied fully.
+
+3. Matching (List-I / List-II, or "Match the following", or 3 rows x 3 columns)
+   Write the table with lines that start and end with "|", the first line is the header:
+   "Match List-I with List-II:\\n| List-I | List-II |\\n| A. Item | 1. Match |\\n| B. Item | 2. Match |\\n| C. Item | 3. Match |\\nSelect the correct answer using the code given below:"
+   For 3 columns use 3 cells per line: "| Pair | Column X | Column Y |". Options are the codes exactly as printed, e.g. "A-3, B-1, C-2, D-4".
+
+4. "How many of the above are correct?" / pairs type ("Consider the following pairs") - keep the pairs as numbered lines the same way, options like "Only one", "Only two", "All three".
+
+5. Sequence / arrange-in-order: list the items as numbered lines, options are the codes (e.g. "2-1-4-3").
+
+RULES
+- Copy text EXACTLY as printed: every word, number, year, symbol, and the Hindi script. Never paraphrase, correct, shorten or merge questions.
+- If the paper is bilingual, fill both "en" and "hi" (question and all 4 options). If there is only one language, write "" for the other ("hi": "" and "hi": ["","","",""]). Do NOT translate on your own.
+- Options go in the array WITHOUT the letters: "Krishna", not "(a) Krishna".
+- Only 4 options per question. If a question has a different count, still output it and add the note "CHECK OPTIONS" at the end of its question text.
+- "answer": use the official answer key if one is given (match by question number). If there is no key, use null. NEVER guess or solve it yourself.
+- "explanation": "" unless an explanation is printed in the file.
+- A question that depends on a picture, map, graph or figure: still output it, and add "[FIGURE - add manually]" at the end of the question text.
+- Keep the original order. Do not skip any question, even if it is hard to read; if a part is unreadable write "[unclear]" in that place.
+- Escape double quotes inside strings as \\" so the JSON stays valid.
+- Long paper? Do the first 25 questions, then stop. I will say "next" and you continue from the next question number with the same format.`;
 
 /**
  * Parses an answer key for `count` questions.
