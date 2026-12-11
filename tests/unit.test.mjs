@@ -300,3 +300,17 @@ test('22 richText: List-I/List-II side by side, bold labels and NOT', () => {
   const hm = richText('सूची-I\nA. क\nB. ख\nसूची-II\n1. ग\n2. घ').s;
   assert.ok(hm.includes('q-match'));
 });
+
+import { sectionBreakdown, mergeSections } from '../js/scoring.js';
+test('23 sectionBreakdown + mergeSections: weakest first, dropped ignored', () => {
+  const items = [{ section: 'Polity' }, { section: 'Polity' }, { section: 'History' }, { section: 'History' }, { section: '' }];
+  const key = ['a', 'b', 'c', 'd', null];
+  const t1 = sectionBreakdown(items, key, { 0: 'a', 1: 'x', 2: 'c' });
+  assert.deepEqual(t1.find((s) => s.name === 'Polity'), { name: 'Polity', total: 2, correct: 1, wrong: 1, skipped: 0 });
+  assert.deepEqual(t1.find((s) => s.name === 'History'), { name: 'History', total: 2, correct: 1, wrong: 0, skipped: 1 });
+  assert.ok(!t1.some((s) => s.name === 'General')); // dropped question
+  const m = mergeSections([t1, sectionBreakdown(items, key, { 0: 'x', 1: 'x', 2: 'c', 3: 'd' })]);
+  assert.equal(m[0].name, 'Polity');
+  assert.equal(m[0].accuracy, 25);
+  assert.equal(m[1].accuracy, 100);
+});
