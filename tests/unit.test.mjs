@@ -272,7 +272,7 @@ test('20 richText renders pipe lines as a table and escapes HTML', () => {
   assert.ok(out.includes('<th>L1</th>'));
   assert.ok(out.includes('A &lt;b&gt;'));
   assert.ok(!out.includes('---'));
-  assert.ok(out.startsWith('Match:'));
+  assert.ok(out.includes('Match:'));
   assert.ok(out.includes('Code:'));
 });
 
@@ -280,4 +280,23 @@ test('21 makeItem drops a stringified [object Object] stem', () => {
   const it = makeItem({ qEn: '[object Object]', oEn: ['a', 'b', 'c', 'd'], qHi: 'प्रश्न?', oHi: ['क', 'ख', 'ग', 'घ'] });
   assert.ok(!it.text.includes('object'));
   assert.equal(it.textHi, 'प्रश्न?');
+});
+
+test('22 richText: List-I/List-II side by side, bold labels and NOT', () => {
+  const t = 'Match List-I (A) with List-II (B):\nList-I\nA. ATP\nB. Lactic\nList-II\n1. Marathon\n2. Sprint\nSelect the correct answer.';
+  const out = richText(t).s;
+  assert.ok(out.includes('q-match'));
+  assert.ok(out.includes('<td>A. ATP</td><td>1. Marathon</td>'));
+  assert.ok(out.includes('<td>B. Lactic</td><td>2. Sprint</td>'));
+  const ar = richText('Assertion (A): Muscles grow.\nReason (R): Stress.\nWhich one is NOT correct?').s;
+  assert.ok(ar.includes('<strong>Assertion (A):</strong>'));
+  assert.ok(ar.includes('<strong>Reason (R):</strong>'));
+  assert.ok(ar.includes('<strong class="neg">NOT</strong>'));
+  const low = richText('Which of the following is not a vitamin?\nIt does not matter.').s;
+  assert.ok(low.includes('<strong class="neg">not</strong> a vitamin'));
+  assert.ok(!low.includes('does <strong'));
+  const hi = richText('निम्नलिखित में से कौन सा कथन गलत है?').s;
+  assert.ok(hi.includes('<strong class="neg">गलत</strong>'));
+  const hm = richText('सूची-I\nA. क\nB. ख\nसूची-II\n1. ग\n2. घ').s;
+  assert.ok(hm.includes('q-match'));
 });
