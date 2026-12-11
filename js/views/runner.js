@@ -10,9 +10,10 @@ import { questionStatus } from '../scoring.js';
 import { drivePreviewUrl } from '../parser.js';
 import { mountPdfViewer } from '../pdfviewer.js';
 import { OPTION_KEYS } from '../config.js';
+import { langAvail, resolveLang, stemView, optView, hasOption, LANG_LABEL } from '../lang.js';
 import {
   html, setHTML, $, $$, on, now, fmtClock, fmtDateTime, fmtDuration, fmtTime,
-  toast, confirmDialog, friendlyError, logError, debounce, readJSON, writeJSON, store, plural, withBusy, fmtMarking,
+  toast, confirmDialog, modal, friendlyError, logError, debounce, readJSON, writeJSON, store, plural, withBusy, fmtMarking,
 } from '../util.js';
 
 const SYNC_DELAY_MS = 1500;
@@ -35,6 +36,9 @@ export async function renderRunner(root, params, ctx = {}) {
 
   // test state
   let items = [];          // CBT questions
+  let av = { en: true, hi: false, both: false };
+  let lang = 'en';
+  let qScale = Number(readJSON('portal.qscale', 1)) || 1;
   let count = 0;
   let cur = 0;
   let answers = {};
@@ -196,6 +200,8 @@ export async function renderRunner(root, params, ctx = {}) {
         items = await getQuestions(examId);
         count = items.length;
         if (!count) throw new Error('This test has no questions yet. Contact the admin.');
+        av = langAvail(items);
+        lang = resolveLang(readJSON('portal.lang', 'en'), av);
       } else {
         count = exam.questionCount;
         const meta = await getPaperMeta(examId);
@@ -322,6 +328,12 @@ export async function renderRunner(root, params, ctx = {}) {
             <div class="s">${myName} · ${plural(count, 'question')} · ${fmtMarking(exam.marksCorrect, exam.marksWrong)}</div>
           </div>
           <div class="save-state" id="save-state" aria-live="polite"></div>
+          ${!omr ? html`<div class="rb-tools">
+            ${av.both ? html`<select class="rb-select" id="lang-sel" aria-label="Language">${['en', 'hi', 'both'].map((l) => html`<option value="${l}" ${lang === l ? 'selected' : ''}>${LANG_LABEL[l]}</option>`)}</select>` : ''}
+            <button class="btn secondary sm" id="fs-minus" title="Smaller text" aria-label="Smaller text">A−</button>
+            <button class="btn secondary sm" id="fs-plus" title="Larger text" aria-label="Larger text">A+</button>
+          </div>` : ''}
+          <button class="btn secondary sm" id="instr-btn" title="Instructions">ℹ</button>
           <div class="timer" id="timer" role="timer" aria-label="Time left">--:--:--</div>
           <button class="btn secondary sm" id="fs-btn" title="Full screen" aria-label="Full screen">⛶</button>
           <button class="btn danger sm" id="submit-top">Submit</button>
@@ -335,6 +347,7 @@ export async function renderRunner(root, params, ctx = {}) {
           ${omr ? paperPane(paper) : questionPane()}
           <aside class="side">
             <div class="side-head">
+              <div class="cand"><span class="avatar">${(myName || '?').slice(0, 1).toUpperCase()}</span><div style="min-width:0"><div class="n">${myName}</div><div class="e">${exam.title}</div></div></div>
               <div class="row between"><strong>${omr ? 'OMR answer sheet' : 'Question palette'}</strong><span class="small muted"><span data-answered>0</span>/${count} answered</span></div>
               <div class="legend mt-2" id="legend"></div>
             </div>
@@ -361,12 +374,25 @@ export async function renderRunner(root, params, ctx = {}) {
       else document.exitFullscreen?.();
     };
 
+    $('#instr-btn', root).onclick = () => modal({
+      title: 'Instructions', body: html`<div class="instructions">${instructionsBlock()}</div>`,
+      actions: [{ label: 'Close', value: true, variant: 'primary' }], size: 'wide',
+    });
+    const applyScale = () => { const el = $('#qscroll', root); if (el) el.style.setProperty('--qs', String(qScale)); };
+    if (!omr) {
+      const ls = $('#lang-sel', root);
+      if (ls) ls.onchange = () => { lang = ls.value; writeJSON('portal.lang', lang); drawQuestion(); };
+      $('#fs-minus', root).onclick = () => { qScale = Math.max(0.8, +(qScale - 0.1).toFixed(1)); writeJSON('portal.qscale', qScale); applyScale(); };
+      $('#fs-plus', root).onclick = () => { qScale = Math.min(1.8, +(qScale + 0.1).toFixed(1)); writeJSON('portal.qscale', qScale); applyScale(); };
+    }
+
     if (omr) {
       drawOmr();
       mountPaper(paper);
     } else {
       drawPalette();
       drawQuestion();
+      applyScale();
       bindQuestionPane();
     }
     updateCounts();
@@ -377,7 +403,7 @@ export async function renderRunner(root, params, ctx = {}) {
   function questionPane() {
     return html`
       <section class="q-pane">
-        <div class="q-head"><span class="qn" id="qn"></span><span class="small muted" id="qmarks"></span></div>
+        <div class="q-head"><span><span class="qn" id="qn"></span><span class="badge violet hidden" id="qsec" style="margin-left:10px"></span></span><span class="small muted" id="qmarks"></span></div>
         <div class="q-scroll" id="qscroll"><div class="q-text" id="qtext"></div><div class="options" id="qopts" role="radiogroup"></div></div>
         <div class="q-actions">
           <button class="btn secondary" id="mark-next">Mark for review & next</button>
@@ -393,10 +419,13 @@ export async function renderRunner(root, params, ctx = {}) {
     const q = items[cur] || { text: '', options: [] };
     $('#qn', root).textContent = `Question ${cur + 1} of ${count}`;
     $('#qmarks', root).textContent = marked.has(cur) ? '⚑ Marked for review' : '';
-    $('#qtext', root).textContent = q.text;
-    setHTML($('#qopts', root), html`${OPTION_KEYS.map((k, i) => (q.options[i] ? html`
+    const secEl = $('#qsec', root);
+    secEl.textContent = q.section || '';
+    secEl.classList.toggle('hidden', !q.section);
+    setHTML($('#qtext', root), stemView(q, lang));
+    setHTML($('#qopts', root), html`${OPTION_KEYS.map((k, i) => (hasOption(q, i) ? html`
       <button class="option ${answers[cur] === k ? 'selected' : ''}" data-opt="${k}" role="radio" aria-checked="${answers[cur] === k}">
-        <span class="key">${k}</span><span>${q.options[i]}</span>
+        <span class="key">${k}</span><span class="o-wrap">${optView(q, i, lang)}</span>
       </button>` : ''))}`);
     $('#prev', root).disabled = cur === 0;
     $('#next', root).textContent = cur === count - 1 ? 'Save' : 'Save & next →';
@@ -428,7 +457,7 @@ export async function renderRunner(root, params, ctx = {}) {
       const k = e.key.toLowerCase();
       if (OPTION_KEYS.includes(k) || ['1', '2', '3', '4'].includes(k)) {
         const key = OPTION_KEYS.includes(k) ? k : OPTION_KEYS[Number(k) - 1];
-        if (!items[cur]?.options[OPTION_KEYS.indexOf(key)]) return;
+        if (!hasOption(items[cur] || {}, OPTION_KEYS.indexOf(key))) return;
         answers[cur] = key;
         afterAnswerChange();
       } else if (e.key === 'ArrowRight') goTo(cur + 1);
@@ -458,8 +487,13 @@ export async function renderRunner(root, params, ctx = {}) {
   }
 
   function drawPalette() {
-    setHTML($('#palette', root), html`${Array.from({ length: count }, (_, i) => html`
-      <button class="pal" data-q="${i}" aria-label="Question ${i + 1}">${i + 1}</button>`)}`);
+    let last = null;
+    setHTML($('#palette', root), html`${Array.from({ length: count }, (_, i) => {
+      const sec = items[i]?.section || '';
+      const head = sec !== last && sec ? html`<div class="pal-sec">${sec}</div>` : '';
+      last = sec;
+      return html`${head}<button class="pal" data-q="${i}" aria-label="Question ${i + 1}">${i + 1}</button>`;
+    })}`);
     for (let i = 0; i < count; i++) paintPal(i);
   }
   function paintPal(i) {
@@ -578,13 +612,35 @@ export async function renderRunner(root, params, ctx = {}) {
   }
 
   // ── submit ─────────────────────────────────────────────────────────────────
+  function sectionSummary() {
+    const groups = [];
+    const idx = new Map();
+    for (let i = 0; i < count; i++) {
+      const name = (exam.mode === 'cbt' && items[i]?.section) || 'All questions';
+      if (!idx.has(name)) { idx.set(name, groups.length); groups.push({ name, total: 0, answered: 0, marked: 0, unseen: 0 }); }
+      const g = groups[idx.get(name)];
+      g.total += 1;
+      const st = questionStatus(i, answers, marked, visited);
+      if (st === 'answered' || st === 'answered-marked') g.answered += 1;
+      if (st === 'marked' || st === 'answered-marked') g.marked += 1;
+      if (st === 'unseen') g.unseen += 1;
+    }
+    return groups;
+  }
+
   async function askSubmit() {
     if (submitting) return;
     const c = counts();
+    const groups = sectionSummary();
     const ok = await confirmDialog(html`
-      <span>You have answered <strong>${c.answered}</strong> of <strong>${count}</strong> questions.</span><br>
-      ${c.marked ? html`<span>${plural(c.marked, 'question')} marked for review without an answer.</span><br>` : ''}
-      <span>${count - c.answered} unanswered. After submitting you cannot change your answers.</span>`, {
+      <div>You have answered <strong>${c.answered}</strong> of <strong>${count}</strong> questions.
+        ${c.marked ? html`<span> ${plural(c.marked, 'question')} marked for review without an answer.</span>` : ''}</div>
+      <div class="table-wrap mt-2"><table class="table sum-table">
+        <thead><tr><th>Section</th><th class="num">Total</th><th class="num">Answered</th><th class="num">Not answered</th><th class="num">Marked</th><th class="num">Not visited</th></tr></thead>
+        <tbody>${groups.map((g) => html`<tr><td>${g.name}</td><td class="num">${g.total}</td><td class="num" style="color:var(--ok);font-weight:700">${g.answered}</td>
+          <td class="num" style="color:${g.total - g.answered ? 'var(--bad)' : 'inherit'}">${g.total - g.answered}</td><td class="num">${g.marked}</td><td class="num">${g.unseen}</td></tr>`)}</tbody>
+      </table></div>
+      <div class="mt-2 small">After submitting you cannot change your answers.</div>`, {
       title: 'Submit test?', okLabel: 'Submit now', cancelLabel: 'Keep working',
     });
     if (!ok) return;

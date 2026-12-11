@@ -1,146 +1,407 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  Pure parsing helpers (no DOM, no Firebase) — unit-tested in tests/.
+//
+//  A question item looks like:
+//    { text, options[4],            ← English (or the only language given)
+//      textHi, optionsHi[4],        ← Hindi ('' when the question has no Hindi)
+//      answer: 'a'|'b'|'c'|'d'|null,
+//      explanation, explanationHi, section }
+//  A Hindi-only question stores the same Hindi in both places.
 // ─────────────────────────────────────────────────────────────────────────────
 
+const DEV = /[ऀ-ॿ]/g;
+const LAT = /[A-Za-z]/g;
+/** True when the text is mostly Devanagari. */
+export function isHindi(s) {
+  const d = (String(s).match(DEV) || []).length;
+  const l = (String(s).match(LAT) || []).length;
+  return d > 0 && d >= l;
+}
+
+const emptyOpts = () => ['', '', '', ''];
+const pad4 = (arr) => { const a = (arr || []).map((x) => (x == null ? '' : String(x).trim())); while (a.length < 4) a.push(''); return a.slice(0, 4); };
+
+/** Builds a normalised item from raw English / Hindi parts. */
+export function makeItem({ qEn = '', oEn, qHi = '', oHi, answer = null, expEn = '', expHi = '', section = '' }) {
+  qEn = String(qEn || '').trim();
+  qHi = String(qHi || '').trim();
+  oEn = pad4(oEn);
+  oHi = pad4(oHi);
+  const hasEn = !!qEn || oEn.some(Boolean);
+  const hasHi = !!qHi || oHi.some(Boolean);
+  if (!hasHi && hasEn && isHindi([qEn, ...oEn].join(' '))) { qHi = qEn; oHi = oEn.slice(); } // Hindi-only, typed in the English slot
+  else if (!hasEn && hasHi) { qEn = qHi; oEn = oHi.slice(); }                                // Hindi-only
+  const hiPresent = !!qHi || oHi.some(Boolean);
+  return {
+    text: qEn,
+    options: oEn,
+    textHi: hiPresent ? qHi : '',
+    optionsHi: hiPresent ? oHi : emptyOpts(),
+    answer: answer || null,
+    explanation: String(expEn || '').trim(),
+    explanationHi: String(expHi || '').trim(),
+    section: String(section || '').trim(),
+  };
+}
+
+/** Human-readable problems for a list of items. */
+export function checkItems(items) {
+  const w = [];
+  items.forEach((q, i) => {
+    const n = i + 1;
+    if (!q.text) w.push(`Q${n}: question text is empty.`);
+    const filled = q.options.filter(Boolean).length;
+    if (filled < 4) w.push(`Q${n}: only ${filled} of 4 options found.`);
+    if (!q.answer) w.push(`Q${n}: no answer given.`);
+    if (q.textHi && q.textHi !== q.text) {
+      const fh = (q.optionsHi || []).filter(Boolean).length;
+      if (fh < filled) w.push(`Q${n}: Hindi has only ${fh} of ${filled} options.`);
+    }
+  });
+  return w;
+}
+
+export const hasHindi = (items) => items.some((q) => q.textHi);
+
+// ── free-text parser ─────────────────────────────────────────────────────────
 const RE_Q_PREFIX = /^\s*Q(?:ues(?:tion)?)?\s*\.?\s*(\d{1,3})\s*[.):\-–]?\s*(.*)$/i;
 const RE_Q_NUM = /^\s*(\d{1,3})\s*[.):]\s+(.*)$/;
 const RE_OPT = /^\s*[([]?([a-dA-D])[)\].]\s*(.*)$/;
 const RE_INLINE_OPT = /\(([a-dA-D])\)/g;
 const RE_ANS = /^\s*(?:ans(?:wer)?|correct(?:\s+(?:answer|option))?|key|उत्तर)\s*[:.\-–=]?\s*[([]?([a-dA-D])[)\]]?(?:\s|$|[.,])/i;
-const RE_EXP = /^\s*(?:explanation|solution|exp|expl|व्याख्या|हल)\s*[:.\-–]\s*(.*)$/i;
+const RE_EXP_HI = /^\s*(?:व्याख्या|हल|स्पष्टीकरण|(?:explanation|solution|exp)\s*[-–(]\s*(?:hindi|hi)\)?)\s*[:.\-–]\s*(.*)$/i;
+const RE_EXP_EN = /^\s*(?:explanation|solution|exp|expl)\s*[:.\-–]\s*(.*)$/i;
+const RE_HI_MARK = /^\s*(?:hindi|hi|हिंदी|हिन्दी)\s*[:\-–]\s*(.*)$/i;
+const RE_SECTION = /^\s*(?:section|subject|विषय|खंड)\s*[:\-–]\s*(.+)$/i;
 
 const letterIndex = (l) => 'abcd'.indexOf(l.toLowerCase());
 
 /**
- * Parses pasted questions into structured items.
- *
- * Accepted shape (flexible):
- *   Q1. Consider the following statements:
- *   1. Statement one
- *   2. Statement two
- *   Which of the above is/are correct?
- *   (a) 1 only   (b) 2 only   (c) Both   (d) Neither      ← inline or one per line
- *   Answer: b                                               ← optional
- *   Explanation: …                                          ← optional, multi-line
- *
- * Numbered lines inside a question stem (UPSC statements) stay in the stem: a
- * numbered line starts a new question only once the current one has options.
+ * Parses pasted questions. Flexible shape:
+ *   Section: Polity                               ← optional, applies to the questions below
+ *   Q1. English question (numbered statements stay inside the question)
+ *   (a) one (b) two (c) three (d) four            ← inline, or one option per line
+ *   Hindi: हिन्दी प्रश्न                           ← optional Hindi version of the same question
+ *   (a) एक (b) दो (c) तीन (d) चार
+ *   Answer: c
+ *   Explanation: …    Explanation-Hindi: …        ← both optional, multi-line
+ * A question written only in Hindi needs no marker.
  */
 export function parseQuestions(text) {
   const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
   const questions = [];
   let cur = null;
-  let mode = 'stem'; // stem | options | explanation
+  let mode = 'stem'; // stem | options | explanation | after
+  let section = '';
+
+  const blank = () => ({ stem: [], options: [null, null, null, null], lastOpt: -1 });
+  const S = () => cur[cur.lang];
+  const optionCount = () => (cur ? S().options.filter((o) => o !== null).length : 0);
 
   const start = (firstLine) => {
-    cur = { stem: [], options: [null, null, null, null], answer: null, explanation: [], lastOpt: -1 };
+    cur = { en: blank(), hi: blank(), lang: 'en', answer: null, exp: { en: [], hi: [] }, expLang: 'en', section };
     questions.push(cur);
     mode = 'stem';
     if (firstLine && firstLine.trim()) consumeStemLine(firstLine);
   };
 
-  const optionCount = () => (cur ? cur.options.filter((o) => o !== null).length : 0);
-
   function setOption(idx, value) {
-    cur.options[idx] = (value || '').trim();
-    cur.lastOpt = idx;
+    const s = S();
+    s.options[idx] = (value || '').trim();
+    s.lastOpt = idx;
     mode = 'options';
   }
 
   function consumeInline(line) {
-    // "(a) one (b) two (c) three (d) four" — possibly preceded by stem text.
     const marks = [];
     let m;
     RE_INLINE_OPT.lastIndex = 0;
     while ((m = RE_INLINE_OPT.exec(line))) marks.push({ idx: letterIndex(m[1]), at: m.index, end: m.index + m[0].length });
     if (marks.length < 2) return false;
-    // letters must be in increasing order to count as an options row
     for (let i = 1; i < marks.length; i++) if (marks[i].idx <= marks[i - 1].idx) return false;
     const before = line.slice(0, marks[0].at).trim();
-    if (before) cur.stem.push(before);
+    if (before) S().stem.push(before);
     marks.forEach((mk, i) => {
-      const val = line.slice(mk.end, i + 1 < marks.length ? marks[i + 1].at : line.length);
-      setOption(mk.idx, val);
+      setOption(mk.idx, line.slice(mk.end, i + 1 < marks.length ? marks[i + 1].at : line.length));
     });
     return true;
   }
 
   function consumeStemLine(line) {
     if (consumeInline(line)) return;
-    cur.stem.push(line.trim());
+    S().stem.push(line.trim());
   }
 
   for (const rawLine of lines) {
     const line = rawLine.replace(/\s+$/, '');
     if (!line.trim()) {
-      if (cur && mode === 'explanation') cur.explanation.push('');
+      if (cur && mode === 'explanation') cur.exp[cur.expLang].push('');
       continue;
     }
 
-    // Explicit "Q12." always opens a new question.
     const qp = line.match(RE_Q_PREFIX);
     if (qp) { start(qp[2]); continue; }
 
+    const sec = line.match(RE_SECTION);
+    if (sec && (!cur || mode === 'options' || mode === 'explanation' || mode === 'after')) { section = sec[1].trim(); cur = null; continue; }
+
     if (cur) {
+      if (cur.lang === 'en') {
+        const hm = line.match(RE_HI_MARK);
+        if (hm && (optionCount() >= 2 || mode === 'after' || mode === 'explanation')) {
+          cur.lang = 'hi';
+          mode = 'stem';
+          if (hm[1].trim()) consumeStemLine(hm[1]);
+          continue;
+        }
+      }
       const ans = line.match(RE_ANS);
       if (ans && (optionCount() >= 2 || mode !== 'stem')) {
         cur.answer = ans[1].toLowerCase();
+        cur.expLang = 'en';
         const rest = line.slice(ans[0].length).trim();
         const exp = rest.match(/^(?:explanation|solution|exp)\s*[:.\-–]\s*(.*)$/i);
-        if (exp) { mode = 'explanation'; if (exp[1]) cur.explanation.push(exp[1]); } else mode = 'after';
+        if (exp) { mode = 'explanation'; if (exp[1]) cur.exp.en.push(exp[1]); } else mode = 'after';
         continue;
       }
-      const ex = line.match(RE_EXP);
-      if (ex) { mode = 'explanation'; if (ex[1]) cur.explanation.push(ex[1]); continue; }
+      const exh = line.match(RE_EXP_HI);
+      if (exh) { cur.expLang = 'hi'; mode = 'explanation'; if (exh[1]) cur.exp.hi.push(exh[1]); continue; }
+      const exe = line.match(RE_EXP_EN);
+      if (exe) { cur.expLang = 'en'; mode = 'explanation'; if (exe[1]) cur.exp.en.push(exe[1]); continue; }
     }
 
     const qn = line.match(RE_Q_NUM);
-    if (qn && (!cur || optionCount() >= 2 || mode === 'explanation' || mode === 'after')) {
-      start(qn[2]);
-      continue;
-    }
+    if (qn && (!cur || optionCount() >= 2 || mode === 'explanation' || mode === 'after')) { start(qn[2]); continue; }
 
     if (!cur) start('');
 
-    if (mode === 'explanation') { cur.explanation.push(line.trim()); continue; }
-    if (mode === 'after') { cur.explanation.push(line.trim()); mode = 'explanation'; continue; }
+    if (mode === 'explanation') { cur.exp[cur.expLang].push(line.trim()); continue; }
+    if (mode === 'after') { cur.expLang = 'en'; cur.exp.en.push(line.trim()); mode = 'explanation'; continue; }
 
     if (consumeInline(line)) continue;
 
     const op = line.match(RE_OPT);
     if (op) {
       const idx = letterIndex(op[1]);
-      // In the stem, "A." lines are only options if they look like a fresh a/b/c/d run.
       if (mode === 'options' || idx === 0) { setOption(idx, op[2]); continue; }
     }
 
-    if (mode === 'options' && cur.lastOpt >= 0) {
-      cur.options[cur.lastOpt] = `${cur.options[cur.lastOpt]} ${line.trim()}`.trim();
+    const s = S();
+    if (mode === 'options' && s.lastOpt >= 0) {
+      s.options[s.lastOpt] = `${s.options[s.lastOpt]} ${line.trim()}`.trim();
       continue;
     }
-    cur.stem.push(line.trim());
+    s.stem.push(line.trim());
   }
 
   const items = [];
-  const warnings = [];
   questions.forEach((q) => {
-    const text = q.stem.join('\n').trim();
-    const options = q.options.map((o) => (o === null ? '' : o));
-    const filled = options.filter((o) => o !== '').length;
-    if (!text && filled === 0) return; // stray blank block
-    const n = items.length + 1;
-    if (!text) warnings.push(`Q${n}: question text is empty.`);
-    if (filled < 4) warnings.push(`Q${n}: only ${filled} of 4 options found.`);
-    if (!q.answer) warnings.push(`Q${n}: no answer given.`);
-    items.push({
-      text,
-      options,
+    const item = makeItem({
+      qEn: q.en.stem.join('\n'),
+      oEn: q.en.options.map((o) => o ?? ''),
+      qHi: q.hi.stem.join('\n'),
+      oHi: q.hi.options.map((o) => o ?? ''),
       answer: q.answer,
-      explanation: q.explanation.join('\n').replace(/\n{3,}/g, '\n\n').trim(),
+      expEn: q.exp.en.join('\n').replace(/\n{3,}/g, '\n\n'),
+      expHi: q.exp.hi.join('\n').replace(/\n{3,}/g, '\n\n'),
+      section: q.section,
     });
+    if (!item.text && !item.options.some(Boolean)) return;
+    items.push(item);
   });
-  return { items, warnings };
+  return { items, warnings: checkItems(items) };
 }
+
+/** Turns items back into the paste format so an existing test can be edited as text. */
+export function serializeQuestions(items) {
+  const out = [];
+  let lastSection = '';
+  (items || []).forEach((q, i) => {
+    if ((q.section || '') !== lastSection) { lastSection = q.section || ''; if (lastSection) out.push(`Section: ${lastSection}`); }
+    const lines = [`Q${i + 1}. ${q.text || ''}`];
+    ['a', 'b', 'c', 'd'].forEach((k, oi) => lines.push(`(${k}) ${q.options?.[oi] || ''}`));
+    const bilingual = q.textHi && (q.textHi !== q.text || (q.optionsHi || []).some((o, oi) => o !== (q.options || [])[oi]));
+    if (bilingual) {
+      lines.push(`Hindi: ${q.textHi}`);
+      ['a', 'b', 'c', 'd'].forEach((k, oi) => lines.push(`(${k}) ${q.optionsHi?.[oi] || ''}`));
+    }
+    if (q.answer) lines.push(`Answer: ${q.answer}`);
+    if (q.explanation) lines.push(`Explanation: ${q.explanation}`);
+    if (q.explanationHi) lines.push(`Explanation-Hindi: ${q.explanationHi}`);
+    out.push(lines.join('\n'));
+  });
+  return out.join('\n\n');
+}
+
+// ── spreadsheet / CSV / JSON import ──────────────────────────────────────────
+/** Minimal RFC-4180 CSV reader: quotes, escaped quotes, newlines in cells, BOM, , ; or tab delimiter. */
+export function parseCsv(text) {
+  let s = String(text || '').replace(/^﻿/, '');
+  const firstLine = s.split(/\r?\n/, 1)[0] || '';
+  const count = (c) => firstLine.split(c).length - 1;
+  const delim = count('\t') > count(',') && count('\t') >= count(';') ? '\t' : count(';') > count(',') ? ';' : ',';
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let q = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) {
+      if (c === '"') { if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c;
+    } else if (c === '"' && cell === '') q = true;
+    else if (c === delim) { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && s[i + 1] === '\n') i++;
+      row.push(cell); cell = '';
+      rows.push(row); row = [];
+    } else cell += c;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((x) => String(x).trim() !== ''));
+}
+
+const HEADER_ALIASES = (() => {
+  const m = {};
+  const add = (canon, list) => list.forEach((a) => { m[a] = canon; });
+  add('question_en', ['question', 'question_en', 'q_en', 'english_question', 'question_english', 'q', 'questions', 'en_question']);
+  add('question_hi', ['question_hi', 'q_hi', 'hindi_question', 'question_hindi', 'प्रश्न', 'प्रश्न_हिंदी', 'प्रश्न_हिन्दी', 'hi_question', 'hindi']);
+  ['a', 'b', 'c', 'd'].forEach((l) => {
+    add(`${l}_en`, [l, `${l}_en`, `option_${l}`, `opt_${l}`, `option${l}`, `option_${l}_en`, `${l}_english`, `option_${l}_english`, `en_${l}`]);
+    add(`${l}_hi`, [`${l}_hi`, `option_${l}_hi`, `opt_${l}_hi`, `${l}_hindi`, `option_${l}_hindi`, `hi_${l}`, `विकल्प_${l}`]);
+  });
+  add('answer', ['answer', 'ans', 'correct', 'correct_answer', 'correct_option', 'key', 'उत्तर', 'सही_उत्तर']);
+  add('explanation_en', ['explanation', 'explanation_en', 'solution', 'exp', 'exp_en', 'solution_en']);
+  add('explanation_hi', ['explanation_hi', 'explanation_hindi', 'solution_hi', 'exp_hi', 'व्याख्या', 'हल']);
+  add('section', ['section', 'subject', 'विषय', 'खंड']);
+  add('no', ['no', 'sr', 'sr_no', 'q_no', 'qno', 's_no', 'sno', '#', 'number']);
+  return m;
+})();
+const canonHeader = (h) => HEADER_ALIASES[String(h ?? '').trim().toLowerCase().replace(/[\s\-.]+/g, '_').replace(/[()]/g, '')] || null;
+
+const ANS_MAP = { a: 'a', 1: 'a', क: 'a', b: 'b', 2: 'b', ख: 'b', c: 'c', 3: 'c', ग: 'c', d: 'd', 4: 'd', घ: 'd' };
+export function normalizeAnswer(v) {
+  const s = String(v ?? '').trim().toLowerCase().replace(/[()[\].]/g, '');
+  return ANS_MAP[s] || null;
+}
+
+function itemFromCanon(c) {
+  const g = (k) => (c[k] == null ? '' : String(c[k]));
+  const letters = ['a', 'b', 'c', 'd'];
+  const rawAns = g('answer');
+  return {
+    item: makeItem({
+      qEn: g('question_en'),
+      oEn: letters.map((l) => g(`${l}_en`)),
+      qHi: g('question_hi'),
+      oHi: letters.map((l) => g(`${l}_hi`)),
+      answer: normalizeAnswer(rawAns),
+      expEn: g('explanation_en'),
+      expHi: g('explanation_hi'),
+      section: g('section'),
+    }),
+    badAnswer: rawAns.trim() !== '' && !normalizeAnswer(rawAns) ? rawAns.trim() : null,
+  };
+}
+
+/** rows[0] is the header row. Returns { items, warnings, error }. */
+export function rowsToItems(rows) {
+  if (!rows || !rows.length) return { items: [], warnings: [], error: 'The file is empty.' };
+  const cols = rows[0].map(canonHeader);
+  if (!cols.includes('question_en') && !cols.includes('question_hi')) {
+    return { items: [], warnings: [], error: 'Could not find a "question" column in the first row. Download the template and keep its column names.' };
+  }
+  const items = [];
+  const warnings = [];
+  rows.slice(1).forEach((r, ri) => {
+    const c = {};
+    cols.forEach((k, i) => { if (k && c[k] === undefined) c[k] = r[i]; });
+    const { item, badAnswer } = itemFromCanon(c);
+    if (!item.text && !item.options.some(Boolean)) return;
+    items.push(item);
+    if (badAnswer) warnings.push(`Row ${ri + 2}: could not read the answer "${badAnswer}" (use a, b, c or d).`);
+  });
+  return { items, warnings: [...warnings, ...checkItems(items)], error: items.length ? null : 'No questions found in the file.' };
+}
+
+export const parseCsvQuestions = (text) => rowsToItems(parseCsv(text));
+
+/**
+ * JSON import. Accepts an array (or {questions:[…]}) of objects, either nested:
+ *   { "question": {"en","hi"}, "options": {"en":[…4],"hi":[…4]}, "answer":"a", "explanation": {"en","hi"}, "section" }
+ * or flat with the same column names as the spreadsheet (question_en, a_en, …).
+ * Markdown code fences around the JSON are ignored.
+ */
+export function parseJsonQuestions(text) {
+  let src = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  if (!src) return { items: [], warnings: [], error: 'Paste the JSON first.' };
+  let data;
+  try { data = JSON.parse(src); } catch (e) {
+    const m = String(e.message).match(/position (\d+)/);
+    return { items: [], warnings: [], error: `This is not valid JSON${m ? ` (problem near character ${m[1]})` : ''}. Ask the AI to output only the JSON array.` };
+  }
+  if (data && !Array.isArray(data) && Array.isArray(data.questions)) data = data.questions;
+  if (!Array.isArray(data)) return { items: [], warnings: [], error: 'Expected a list of questions: [ {…}, {…} ].' };
+  const langPair = (v) => (typeof v === 'string' || typeof v === 'number' ? { en: String(v), hi: '' } : v && typeof v === 'object' ? { en: v.en ?? v.english ?? '', hi: v.hi ?? v.hindi ?? '' } : { en: '', hi: '' });
+  const items = [];
+  data.forEach((q) => {
+    if (!q || typeof q !== 'object') return;
+    const c = {};
+    Object.keys(q).forEach((k) => { const ck = canonHeader(k); if (ck) c[ck] = q[k]; });
+    const qq = langPair(q.question ?? q.text ?? q.q);
+    if (qq.en && !c.question_en) c.question_en = qq.en;
+    if (qq.hi && !c.question_hi) c.question_hi = qq.hi;
+    const ex = langPair(q.explanation ?? q.solution);
+    if (ex.en && !c.explanation_en) c.explanation_en = ex.en;
+    if (ex.hi && !c.explanation_hi) c.explanation_hi = ex.hi;
+    const o = q.options ?? q.choices;
+    const optSet = (arr, suffix) => (arr || []).slice(0, 4).forEach((x, i) => { c[`${'abcd'[i]}_${suffix}`] = typeof x === 'object' && x ? (x.text ?? x.en ?? '') : x; });
+    if (Array.isArray(o)) optSet(o, 'en');
+    else if (o && typeof o === 'object') {
+      optSet(o.en ?? o.english, 'en');
+      optSet(o.hi ?? o.hindi, 'hi');
+      ['a', 'b', 'c', 'd'].forEach((l) => { if (o[l] !== undefined && typeof o[l] !== 'object') c[`${l}_en`] = o[l]; });
+    }
+    const { item } = itemFromCanon(c);
+    if (!item.text && !item.options.some(Boolean)) return;
+    items.push(item);
+  });
+  return { items, warnings: checkItems(items), error: items.length ? null : 'No questions found in the JSON.' };
+}
+
+// ── helpers for the admin screen ─────────────────────────────────────────────
+const csvCell = (v) => (/[",\n\r]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+export const CSV_COLUMNS = ['section', 'question_en', 'a_en', 'b_en', 'c_en', 'd_en', 'question_hi', 'a_hi', 'b_hi', 'c_hi', 'd_hi', 'answer', 'explanation_en', 'explanation_hi'];
+
+export function csvTemplate() {
+  const rows = [
+    CSV_COLUMNS,
+    ['Polity', 'Who is the ex-officio Chairman of the Rajya Sabha?', 'President', 'Vice-President', 'Speaker', 'Prime Minister',
+      'राज्य सभा का पदेन सभापति कौन होता है?', 'राष्ट्रपति', 'उपराष्ट्रपति', 'लोक सभा अध्यक्ष', 'प्रधानमंत्री', 'b', 'Article 89.', 'अनुच्छेद 89।'],
+    ['Geography', 'Which river is called the "Dakshin Ganga"?', 'Krishna', 'Godavari', 'Kaveri', 'Mahanadi',
+      'किस नदी को "दक्षिण गंगा" कहा जाता है?', 'कृष्णा', 'गोदावरी', 'कावेरी', 'महानदी', 'b', '', ''],
+    ['Polity', 'Consider the following statements:\n1. Statement one.\n2. Statement two.\nWhich is/are correct?', '1 only', '2 only', 'Both 1 and 2', 'Neither',
+      '', '', '', '', '', 'c', '', ''],
+  ];
+  return rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
+}
+
+export const AI_PROMPT = `Convert the questions in the attached file into JSON. Output ONLY a valid JSON array, nothing else (no explanation, no markdown).
+
+One object per question, exactly in this shape:
+{
+  "section": "subject name, or empty string",
+  "question": { "en": "English question text", "hi": "Hindi question text" },
+  "options": { "en": ["option A", "option B", "option C", "option D"], "hi": ["विकल्प क", "विकल्प ख", "विकल्प ग", "विकल्प घ"] },
+  "answer": "a" | "b" | "c" | "d" | null,
+  "explanation": { "en": "", "hi": "" }
+}
+
+Rules:
+- Keep numbered statements (1., 2., 3.) inside the question text, separated by \\n line breaks.
+- Do NOT put the option letters (a, b, c, d) inside the option text.
+- If the paper is bilingual, fill both "en" and "hi". If it has only one language, put "" for the other ("hi": "" and "hi": ["","","",""]).
+- If an answer key is given separately, match answers by question number. If unknown, use null.
+- Keep every question; do not summarise or skip any.`;
 
 /**
  * Parses an answer key for `count` questions.
@@ -201,13 +462,3 @@ export function driveFileId(url) {
 }
 export const drivePreviewUrl = (id) => `https://drive.google.com/file/d/${encodeURIComponent(id)}/preview`;
 
-/** Turns items back into the paste format so an existing test can be edited as text. */
-export function serializeQuestions(items) {
-  return (items || []).map((q, i) => {
-    const lines = [`Q${i + 1}. ${q.text || ''}`];
-    ['a', 'b', 'c', 'd'].forEach((k, oi) => lines.push(`(${k}) ${q.options?.[oi] || ''}`));
-    if (q.answer) lines.push(`Answer: ${q.answer}`);
-    if (q.explanation) lines.push(`Explanation: ${q.explanation}`);
-    return lines.join('\n');
-  }).join('\n\n');
-}

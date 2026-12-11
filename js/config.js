@@ -18,7 +18,7 @@ export const firebaseConfig = {
 export const APP = {
   name: 'IAS Sudhanshu Patel',
   tagline: 'Exam Portal',
-  version: '2.0.0',
+  version: '2.1.0',
 };
 
 // Late answers accepted by the server after a deadline. Keep equal to grace() in firestore.rules.

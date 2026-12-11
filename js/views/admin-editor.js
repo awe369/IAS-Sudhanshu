@@ -5,23 +5,36 @@ import {
   getExam, getQuestions, getKey, getPaperMeta, watchAllUsers, newExamId, saveExamDoc,
   saveQuestions, saveKey, uploadPaper, setDrivePaper, examPhase, isAdminEmail,
 } from '../db.js';
-import { parseQuestions, parseAnswerKey, serializeQuestions, driveFileId } from '../parser.js';
+import {
+  parseQuestions, parseAnswerKey, serializeQuestions, driveFileId, parseJsonQuestions, rowsToItems,
+  checkItems, csvTemplate, AI_PROMPT, hasHindi,
+} from '../parser.js';
+import { readSpreadsheet } from '../spreadsheet.js';
+import { langAvail } from '../lang.js';
 import {
   MARKING_PRESETS, DEFAULT_INSTRUCTIONS, OPTION_KEYS, PDF_MAX_BYTES, MAX_QUESTIONS,
 } from '../config.js';
 import {
   html, setHTML, $, $$, on, toast, modal, confirmDialog, friendlyError, logError, now,
-  toLocalInput, fromLocalInput, fmtDateTime, fmtBytes, plural, initials,
+  toLocalInput, fromLocalInput, fmtDateTime, fmtBytes, plural, initials, downloadText,
 } from '../util.js';
 
-const SAMPLE = `Q1. Consider the following statements:
+const SAMPLE = `Section: Polity
+Q1. Consider the following statements:
 1. The President can promulgate ordinances only when Parliament is not in session.
 2. An ordinance must be approved by Parliament within six weeks of its reassembly.
 Which of the statements given above is/are correct?
 (a) 1 only (b) 2 only (c) Both 1 and 2 (d) Neither 1 nor 2
+Hindi: निम्नलिखित कथनों पर विचार कीजिए:
+1. राष्ट्रपति केवल तभी अध्यादेश जारी कर सकता है जब संसद सत्र में न हो।
+2. अध्यादेश को संसद के पुनः समवेत होने के छह सप्ताह के भीतर अनुमोदित होना चाहिए।
+उपर्युक्त कथनों में से कौन-सा/से सही है/हैं?
+(a) केवल 1 (b) केवल 2 (c) 1 और 2 दोनों (d) न तो 1 और न ही 2
 Answer: c
 Explanation: Article 123.
+Explanation-Hindi: अनुच्छेद 123।
 
+Section: Geography
 Q2. Which river is called the "Dakshin Ganga"?
 (a) Krishna
 (b) Godavari
@@ -49,9 +62,13 @@ export async function renderExamEditor(root, params, ctx) {
     marksWrong: 0.66,
     showSolutions: true,
     allowed: new Set(),
-    raw: '',
-    parsed: null,        // { items, warnings }
-    parsedFrom: null,    // raw text that produced `parsed`
+    items: [],           // parsed CBT questions (source of truth)
+    raw: '',             // text in the "paste" tab
+    rawParsed: '',       // text that produced `items` last time
+    srcTab: 'file',
+    pvLang: 'en',
+    jsonRaw: '',
+    append: false,
     count: 100,
     paperSource: 'upload',
     driveUrl: '',
@@ -87,10 +104,13 @@ export async function renderExamEditor(root, params, ctx) {
       count: existing.questionCount || 100,
     });
     if (existing.mode === 'cbt') {
-      const full = items.map((q, i) => ({ ...q, answer: key.answers[i] || null, explanation: key.explanations[i] || '' }));
-      f.raw = serializeQuestions(full);
-      f.parsed = parseQuestions(f.raw);
-      f.parsedFrom = f.raw;
+      f.items = items.map((q, i) => ({
+        text: q.text || '', options: q.options || ['', '', '', ''], textHi: q.textHi || '', optionsHi: q.optionsHi || ['', '', '', ''],
+        section: q.section || '', answer: key.answers[i] || null, explanation: key.explanations[i] || '', explanationHi: key.explanationsHi?.[i] || '',
+      }));
+      f.raw = serializeQuestions(f.items);
+      f.rawParsed = f.raw;
+      f.srcTab = 'paste';
     } else {
       f.omrKey = Array.from({ length: f.count }, (_, i) => key.answers[i] || null);
       if (meta?.source === 'drive') { f.paperSource = 'drive'; f.driveUrl = `https://drive.google.com/file/d/${meta.driveId}/view`; }
@@ -191,24 +211,19 @@ export async function renderExamEditor(root, params, ctx) {
     if (f.mode === 'cbt') {
       setHTML(sec, html`
         <h3>3. Questions</h3>
-        <p class="lead">Paste all questions below. Each question needs four options; add <code>Answer: b</code> under it (or fill the answer key box). Hindi works too.</p>
-        <details class="mb-2" style="margin-bottom:12px"><summary class="small" style="cursor:pointer;color:var(--brand-2);font-weight:600">See the format / insert a sample</summary>
-          <pre class="explain mono" style="font-size:12.5px">${SAMPLE}</pre>
-        </details>
-        <textarea class="textarea code" id="q-raw" spellcheck="false" placeholder="Q1. Question text…&#10;(a) … (b) … (c) … (d) …&#10;Answer: a">${f.raw}</textarea>
-        <div class="field mt-3"><label for="q-key">Answer key (optional — use if answers are not written under each question)</label>
-          <input class="input mono" id="q-key" placeholder="e.g.  1-b 2-c 3-a …   or   bcadbac…"></div>
-        <div class="row mt-3"><button class="btn secondary" type="button" id="parse-btn">Check questions</button><button class="btn ghost" type="button" id="insert-sample">Insert sample questions</button><span class="small muted" id="parse-status"></span></div>
+        <p class="lead">Add questions in <strong>English, Hindi or both</strong>. Students can then choose English, हिन्दी, or both together during the test. Pick the easiest way for you:</p>
+        <div class="seg" id="src-tabs" role="tablist">
+          <button type="button" data-src-tab="file" class="${f.srcTab === 'file' ? 'active' : ''}">📊 Excel / CSV file</button>
+          <button type="button" data-src-tab="paste" class="${f.srcTab === 'paste' ? 'active' : ''}">📝 Paste text</button>
+          <button type="button" data-src-tab="json" class="${f.srcTab === 'json' ? 'active' : ''}">🤖 JSON (from AI)</button>
+        </div>
+        <div class="mt-3" id="src-pane"></div>
         <div id="q-preview" class="mt-3"></div>`);
-      $('#q-raw', sec).oninput = (e) => { f.raw = e.target.value; $('#parse-status', sec).textContent = f.raw === f.parsedFrom ? '' : 'Changed — press Check questions.'; };
-      $('#parse-btn', sec).onclick = () => { runParse(); };
-      $('#insert-sample', sec).onclick = () => {
-        const ta = $('#q-raw', sec);
-        ta.value = ta.value.trim() ? `${ta.value.trim()}\n\n${SAMPLE}` : SAMPLE;
-        f.raw = ta.value;
-        runParse();
-      };
-      if (f.parsed) drawPreview();
+      $$('[data-src-tab]', sec).forEach((b) => {
+        b.onclick = () => { f.srcTab = b.dataset.srcTab; $$('[data-src-tab]', sec).forEach((x) => x.classList.toggle('active', x === b)); drawSrcPane(); };
+      });
+      drawSrcPane();
+      drawPreview();
     } else {
       setHTML(sec, html`
         <h3>3. Question paper & answer key</h3>
@@ -300,6 +315,117 @@ export async function renderExamEditor(root, params, ctx) {
     updateKeyCount();
   }));
 
+  // ── question sources ─────────────────────────────────────────────────────
+  function drawSrcPane() {
+    const pane = $('#src-pane', root);
+    if (!pane) return;
+    if (f.srcTab === 'file') {
+      setHTML(pane, html`
+        <div class="alert info"><div>
+          <strong>How it works:</strong> download the template, fill one row per question (English columns, Hindi columns, or both), save, and upload.
+          Works with Excel, Google Sheets (File → Download → CSV or .xlsx) and LibreOffice.
+        </div></div>
+        <div class="row mt-2">
+          <button class="btn secondary" type="button" id="dl-template">⬇ Download template (CSV)</button>
+          <label class="check"><input type="checkbox" id="append" ${f.append ? 'checked' : ''}> Add to existing questions (instead of replacing)</label>
+        </div>
+        <label class="dropzone mt-2" id="qdz">
+          <input type="file" accept=".csv,.xlsx,.xls,text/csv" id="q-file" class="sr-only">
+          <div style="font-size:28px">📊</div>
+          <div><strong>Click to choose your Excel / CSV file</strong> or drag it here</div>
+          <div class="small muted mt-1">First row must be the column names. Only the first sheet of an Excel file is read.</div>
+        </label>
+        <details class="mt-2"><summary class="small" style="cursor:pointer;color:var(--brand-2);font-weight:600">What do the columns mean?</summary>
+          <div class="small muted-strong mt-1">
+            <p><code>section</code> subject name (optional) · <code>question_en</code> / <code>question_hi</code> the question · <code>a_en … d_en</code> / <code>a_hi … d_hi</code> the four options ·
+            <code>answer</code> a, b, c or d (1-4 also works) · <code>explanation_en</code> / <code>explanation_hi</code> optional.</p>
+            <p class="mt-1">English only? Leave the <code>_hi</code> columns empty (or delete them). Hindi only? Fill only the <code>_hi</code> columns.
+            For statement-type questions, press Alt+Enter inside the cell for a new line.</p>
+          </div></details>`);
+      $('#dl-template', pane).onclick = () => downloadText('question-template.csv', csvTemplate());
+      $('#append', pane).onchange = (e) => { f.append = e.target.checked; };
+      const input = $('#q-file', pane);
+      const dz = $('#qdz', pane);
+      input.onchange = () => { importFile(input.files[0]); input.value = ''; };
+      dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('drag'); };
+      dz.ondragleave = () => dz.classList.remove('drag');
+      dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('drag'); importFile(e.dataTransfer.files[0]); };
+    } else if (f.srcTab === 'paste') {
+      setHTML(pane, html`
+        <details class="mb-2" style="margin-bottom:12px"><summary class="small" style="cursor:pointer;color:var(--brand-2);font-weight:600">See the format (English + Hindi)</summary>
+          <pre class="explain mono" style="font-size:12.5px">${SAMPLE}</pre>
+          <p class="small muted mt-1">The Hindi version goes right after the English options, starting with <code>Hindi:</code>. Hindi-only questions need no marker. <code>Section: …</code> applies to every question below it.</p>
+        </details>
+        <textarea class="textarea code" id="q-raw" spellcheck="false" placeholder="Q1. Question text…&#10;(a) … (b) … (c) … (d) …&#10;Hindi: हिन्दी प्रश्न…&#10;(a) … (b) … (c) … (d) …&#10;Answer: a">${f.raw}</textarea>
+        <div class="field mt-3"><label for="q-key">Answer key (optional — use if answers are not written under each question)</label>
+          <input class="input mono" id="q-key" placeholder="e.g.  1-b 2-c 3-a …   or   bcadbac…"></div>
+        <div class="row mt-3"><button class="btn secondary" type="button" id="parse-btn">Check questions</button><button class="btn ghost" type="button" id="insert-sample">Insert sample questions</button><span class="small muted" id="parse-status"></span></div>`);
+      $('#q-raw', pane).oninput = (e) => { f.raw = e.target.value; $('#parse-status', pane).textContent = f.raw === f.rawParsed ? '' : 'Changed — press Check questions.'; };
+      $('#parse-btn', pane).onclick = () => { runParse(); };
+      $('#insert-sample', pane).onclick = () => {
+        const ta = $('#q-raw', pane);
+        ta.value = ta.value.trim() ? `${ta.value.trim()}\n\n${SAMPLE}` : SAMPLE;
+        f.raw = ta.value;
+        runParse();
+      };
+    } else {
+      setHTML(pane, html`
+        <div class="alert info"><div>
+          <strong>Have the questions as a PDF or photo?</strong> Let an AI (Claude, ChatGPT, Gemini) convert them for you:
+          <ol style="margin:6px 0 0;padding-left:18px">
+            <li>Press <em>Copy AI prompt</em> below.</li>
+            <li>Open the AI, attach your PDF / photos, and paste the prompt.</li>
+            <li>Copy the JSON it gives and paste it in the box here, then press <em>Import JSON</em>.</li>
+          </ol>
+          <div class="small mt-1">Always glance through the preview afterwards — AI can misread a word or an answer.</div>
+        </div></div>
+        <div class="row mt-2">
+          <button class="btn secondary" type="button" id="copy-prompt">📋 Copy AI prompt</button>
+          <label class="check"><input type="checkbox" id="append-j" ${f.append ? 'checked' : ''}> Add to existing questions</label>
+        </div>
+        <textarea class="textarea code mt-2" id="json-raw" spellcheck="false" placeholder='[ { "question": { "en": "…", "hi": "…" }, "options": { "en": ["…","…","…","…"], "hi": [ … ] }, "answer": "a" }, … ]'>${f.jsonRaw}</textarea>
+        <div class="row mt-2"><button class="btn primary" type="button" id="import-json">Import JSON</button></div>`);
+      $('#copy-prompt', pane).onclick = async () => {
+        try { await navigator.clipboard.writeText(AI_PROMPT); toast('Prompt copied.', 'success'); } catch {
+          modal({ title: 'Copy this prompt', body: html`<textarea class="textarea code" rows="14" readonly>${AI_PROMPT}</textarea>`, actions: [{ label: 'Close', value: true, variant: 'primary' }], size: 'wide' });
+        }
+      };
+      $('#append-j', pane).onchange = (e) => { f.append = e.target.checked; };
+      $('#json-raw', pane).oninput = (e) => { f.jsonRaw = e.target.value; };
+      $('#import-json', pane).onclick = () => applyImport(parseJsonQuestions($('#json-raw', pane).value), `JSON`);
+    }
+  }
+
+  async function importFile(file) {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) { toast('This file is larger than 5 MB. Split it into smaller files.', 'warn', 6000); return; }
+    try {
+      const { rows, garbled, sheets } = await readSpreadsheet(file);
+      const r = rowsToItems(rows);
+      if (garbled) r.warnings.unshift('Some characters look broken. In Excel use "Save as → CSV UTF-8", or upload the .xlsx file instead.');
+      if (sheets > 1) r.warnings.push(`Only the first sheet was read (${sheets} sheets in the file).`);
+      applyImport(r, file.name);
+    } catch (err) {
+      logError('importFile', err);
+      toast(friendlyError(err), 'error', 6000);
+    }
+  }
+
+  function applyImport(r, label) {
+    const errBox = $('#q-preview', root);
+    if (r.error) { setHTML(errBox, html`<div class="alert bad">${r.error}</div>`); return; }
+    const merged = f.append ? [...f.items, ...r.items] : r.items;
+    if (merged.length > MAX_QUESTIONS) { setHTML(errBox, html`<div class="alert bad">Only ${MAX_QUESTIONS} questions are allowed in one test (this would make ${merged.length}).</div>`); return; }
+    f.items = merged;
+    f.extraWarnings = r.warnings.filter((w) => !/^Q\d+:/.test(w));
+    f.raw = serializeQuestions(f.items);
+    f.rawParsed = f.raw;
+    f.pvLang = hasHindi(f.items) && !f.items.some((q) => q.text && q.text !== q.textHi) ? 'hi' : 'en';
+    dirty = true;
+    drawPreview();
+    toast(`${plural(r.items.length, 'question')} read from ${label}.`, 'success');
+  }
+
   function runParse() {
     const raw = $('#q-raw', root)?.value ?? f.raw;
     f.raw = raw;
@@ -309,11 +435,11 @@ export async function renderExamEditor(root, params, ctx) {
       const k = parseAnswerKey(keyText, parsed.items.length);
       if (k.error) toast(k.error, 'warn', 6000);
       k.key.forEach((a, i) => { if (a) parsed.items[i].answer = a; });
-      parsed.warnings = parsed.warnings.filter((w) => !/no answer given/.test(w) || !k.key[Number(w.match(/^Q(\d+)/)[1]) - 1]);
     }
-    if (parsed.items.length > MAX_QUESTIONS) parsed.warnings.unshift(`Only ${MAX_QUESTIONS} questions are allowed in one test.`);
-    f.parsed = parsed;
-    f.parsedFrom = raw;
+    if (parsed.items.length > MAX_QUESTIONS) { toast(`Only ${MAX_QUESTIONS} questions are allowed in one test.`, 'warn'); }
+    f.items = parsed.items;
+    f.extraWarnings = [];
+    f.rawParsed = raw;
     const st = $('#parse-status', root);
     if (st) st.textContent = '';
     drawPreview();
@@ -322,36 +448,57 @@ export async function renderExamEditor(root, params, ctx) {
 
   function drawPreview() {
     const box = $('#q-preview', root);
-    if (!box || !f.parsed) return;
-    const { items, warnings } = f.parsed;
-    if (!items.length) { setHTML(box, html`<div class="alert warn">No questions found. Check the format above.</div>`); return; }
+    if (!box) return;
+    const items = f.items;
+    if (!items.length) { setHTML(box, f.srcTab === 'paste' && f.raw.trim() ? html`<div class="alert warn">No questions found. Check the format above.</div>` : ''); return; }
+    const warnings = [...(f.extraWarnings || []), ...checkItems(items)];
     const noAns = items.filter((q) => !q.answer).length;
+    const av = langAvail(items);
+    const show = av.both ? f.pvLang : av.hi && !av.en ? 'hi' : 'en';
+    const sections = [...new Set(items.map((q) => q.section).filter(Boolean))];
+    const pickT = (q) => (show === 'hi' ? q.textHi || q.text : q.text);
+    const pickO = (q, i) => (show === 'hi' ? q.optionsHi?.[i] || q.options[i] : q.options[i]);
     setHTML(box, html`
       <div class="alert ${warnings.length ? 'warn' : 'ok'}">
-        <div><strong>${plural(items.length, 'question')} found.</strong> ${noAns ? `${noAns} without an answer (they will not be scored until you set one).` : 'All have answers.'}
+        <div><strong>${plural(items.length, 'question')} found.</strong>
+          ${av.both ? ' English + Hindi.' : av.hi ? ' Hindi only.' : ' English only.'}${sections.length ? ` ${plural(sections.length, 'section')}: ${sections.join(', ')}.` : ''}
+          ${noAns ? `${noAns} without an answer (they will not be scored until you set one).` : 'All have answers.'}
           ${warnings.length ? html`<ul>${warnings.slice(0, 12).map((w) => html`<li>${w}</li>`)}${warnings.length > 12 ? html`<li>…and ${warnings.length - 12} more</li>` : ''}</ul>` : ''}</div>
+      </div>
+      <div class="row between mt-2">
+        <strong class="small">Preview</strong>
+        ${av.both ? html`<div class="seg">${[['en', 'English'], ['hi', 'हिन्दी']].map(([v, l]) => html`<button type="button" class="${f.pvLang === v ? 'active' : ''}" data-pv="${v}">${l}</button>`)}</div>` : ''}
+        <button class="btn ghost sm" type="button" id="clear-items">Remove all questions</button>
       </div>
       <div class="q-preview mt-2">${items.map((q, i) => html`
         <div class="item">
-          <div class="row between" style="align-items:flex-start">
-            <div class="pre" style="font-weight:600;flex:1">Q${i + 1}. ${q.text || html`<span style="color:var(--bad)">[empty]</span>`}</div>
+          <div class="row between" style="align-items:flex-start;flex-wrap:nowrap">
+            <div class="pre" style="font-weight:600;flex:1">${q.section ? html`<span class="badge violet" style="margin-right:6px">${q.section}</span>` : ''}Q${i + 1}. ${pickT(q) || html`<span style="color:var(--bad)">[empty]</span>`}</div>
             <select class="select" style="width:auto;height:32px" data-ans="${i}" aria-label="Answer for question ${i + 1}">
               <option value="">Answer?</option>${OPTION_KEYS.map((k) => html`<option value="${k}" ${q.answer === k ? 'selected' : ''}>${k.toUpperCase()}</option>`)}
             </select>
           </div>
-          <div class="opts">${OPTION_KEYS.map((k, oi) => html`<div class="${q.answer === k ? 'ans' : ''}">(${k}) ${q.options[oi] || html`<span style="color:var(--bad)">missing</span>`}</div>`)}</div>
-          ${q.explanation ? html`<div class="small muted mt-1 pre">💡 ${q.explanation}</div>` : ''}
+          <div class="opts">${OPTION_KEYS.map((k, oi) => html`<div class="${q.answer === k ? 'ans' : ''}">(${k}) ${pickO(q, oi) || html`<span style="color:var(--bad)">missing</span>`}</div>`)}</div>
+          ${(show === 'hi' ? q.explanationHi || q.explanation : q.explanation) ? html`<div class="small muted mt-1 pre">💡 ${show === 'hi' ? q.explanationHi || q.explanation : q.explanation}</div>` : ''}
         </div>`)}</div>`);
+    $$('[data-pv]', box).forEach((b) => { b.onclick = () => { f.pvLang = b.dataset.pv; drawPreview(); }; });
+    $('#clear-items', box).onclick = async () => {
+      if (!(await confirmDialog('All questions in this list will be removed (nothing is saved until you press Save).', { title: 'Remove all questions?', okLabel: 'Remove', danger: true }))) return;
+      f.items = []; f.raw = ''; f.rawParsed = ''; f.extraWarnings = [];
+      const ta = $('#q-raw', root); if (ta) ta.value = '';
+      dirty = true;
+      drawPreview();
+    };
   }
-  // answer changed from the preview dropdown → write it back into the text so text stays the source of truth
+  // answer changed from the preview dropdown
   disposers.push(on(root, 'change', '[data-ans]', (e, sel) => {
     const i = Number(sel.dataset.ans);
-    const items = f.parsed.items.map((q, j) => (j === i ? { ...q, answer: sel.value || null } : q));
-    f.raw = serializeQuestions(items);
+    if (!f.items[i]) return;
+    f.items[i] = { ...f.items[i], answer: sel.value || null };
+    f.raw = serializeQuestions(f.items);
+    f.rawParsed = f.raw;
     const ta = $('#q-raw', root);
     if (ta) ta.value = f.raw;
-    f.parsed = parseQuestions(f.raw);
-    f.parsedFrom = f.raw;
     drawPreview();
   }));
 
@@ -459,17 +606,24 @@ export async function renderExamEditor(root, params, ctx) {
     let items = null;
     let key = null;
     let explanations = [];
+    let explanationsHi = [];
     let questionCount = 0;
+    let langFlags = { hasEn: true, hasHi: false };
     if (f.mode === 'cbt') {
-      const parsed = f.raw === f.parsedFrom && f.parsed ? f.parsed : runParse();
-      items = parsed.items;
+      // text typed in the paste tab but never checked is parsed now, so nothing is lost
+      if (f.srcTab === 'paste' && f.raw.trim() && f.raw !== f.rawParsed) runParse();
+      items = f.items;
       if (!items.length) errors.push('Add at least one question (section 3).');
       if (items.length > MAX_QUESTIONS) errors.push(`Only ${MAX_QUESTIONS} questions are allowed.`);
       const bad = items.findIndex((q) => !q.text || q.options.filter(Boolean).length < 2);
       if (bad >= 0) errors.push(`Question ${bad + 1} needs text and at least two options.`);
       key = items.map((q) => q.answer || null);
       explanations = items.map((q) => q.explanation || '');
+      explanationsHi = items.map((q) => q.explanationHi || '');
       questionCount = items.length;
+      const av = langAvail(items);
+      langFlags = { hasEn: av.en || !av.hi, hasHi: av.hi };
+      if (JSON.stringify(items).length > 900_000) errors.push('These questions are too long to store in one go (limit about 900 KB). Split them into two tests or shorten the explanations.');
     } else {
       questionCount = f.count;
       key = f.omrKey.slice(0, f.count);
@@ -493,16 +647,18 @@ export async function renderExamEditor(root, params, ctx) {
         showSolutions: $('#sol', root).checked,
         allowedUids: [...f.allowed],
         hasKey: (key || []).some(Boolean),
+        ...langFlags,
       },
       items,
       key,
       explanations,
+      explanationsHi,
     };
   }
 
   async function save(publish) {
     if (saving) return;
-    const { errors, data, items, key, explanations } = collect();
+    const { errors, data, items, key, explanations, explanationsHi } = collect();
     const errBox = $('#errors', root);
     if (errors.length) {
       setHTML(errBox, html`<div class="alert bad" style="margin-bottom:16px"><div><strong>Please fix these:</strong><ul>${errors.map((e) => html`<li>${e}</li>`)}</ul></div></div>`);
@@ -548,7 +704,7 @@ export async function renderExamEditor(root, params, ctx) {
         await setDrivePaper(id, driveFileId(f.driveUrl));
       }
       step('Saving answer key…', 85);
-      await saveKey(id, key, explanations);
+      await saveKey(id, key, explanations, explanationsHi);
       step(publish ? 'Publishing…' : 'Saving…', 95);
       await saveExamDoc(id, data, false);
       step('Done', 100);

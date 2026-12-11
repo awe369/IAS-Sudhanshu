@@ -81,3 +81,14 @@ tests/                unit tests + browser end-to-end test with a fake backend
 node --test tests/unit.test.mjs     # parser & scoring
 python3 tests/e2e.py                # full flow in Chromium (needs playwright, pdfjs-dist 3.11.174)
 ```
+
+## v2.1 — Bilingual CBT (Hindi + English)
+
+Each question can be English, Hindi or both. In the exam hall the student picks **English / हिन्दी / English + हिन्दी** (remembered per device); A−/A+ changes text size; the palette is grouped by section; the submit dialog shows a per-section summary.
+
+### Uploading questions (admin → test editor → section 3)
+1. **Excel / CSV** — download the template, fill one row per question, upload. Columns: `section, question_en, a_en..d_en, question_hi, a_hi..d_hi, answer, explanation_en, explanation_hi`. `.xlsx` is read with SheetJS (loaded on demand).
+2. **Paste text** — `Q1.` blocks; put the Hindi version after the English options, starting with `Hindi:`. `Section: Name` lines group questions. `Answer: b`, `Explanation:`, `Explanation-Hindi:`.
+3. **JSON** — for PDFs/photos: press *Copy AI prompt*, give the prompt plus your PDF to an AI, paste the JSON back.
+
+Always review the preview (EN / हिन्दी toggle) before saving. Tests: `node --test tests/unit.test.mjs` and `python3 tests/e2e.py`.
