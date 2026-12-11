@@ -1,0 +1,588 @@
+// ─────────────────────────────────────────────────────────────────────────────
+//  Create / edit a test.
+// ─────────────────────────────────────────────────────────────────────────────
+import {
+  getExam, getQuestions, getKey, getPaperMeta, watchAllUsers, newExamId, saveExamDoc,
+  saveQuestions, saveKey, uploadPaper, setDrivePaper, examPhase, isAdminEmail,
+} from '../db.js';
+import { parseQuestions, parseAnswerKey, serializeQuestions, driveFileId } from '../parser.js';
+import {
+  MARKING_PRESETS, DEFAULT_INSTRUCTIONS, OPTION_KEYS, PDF_MAX_BYTES, MAX_QUESTIONS,
+} from '../config.js';
+import {
+  html, setHTML, $, $$, on, toast, modal, confirmDialog, friendlyError, logError, now,
+  toLocalInput, fromLocalInput, fmtDateTime, fmtBytes, plural, initials,
+} from '../util.js';
+
+const SAMPLE = `Q1. Consider the following statements:
+1. The President can promulgate ordinances only when Parliament is not in session.
+2. An ordinance must be approved by Parliament within six weeks of its reassembly.
+Which of the statements given above is/are correct?
+(a) 1 only (b) 2 only (c) Both 1 and 2 (d) Neither 1 nor 2
+Answer: c
+Explanation: Article 123.
+
+Q2. Which river is called the "Dakshin Ganga"?
+(a) Krishna
+(b) Godavari
+(c) Kaveri
+(d) Mahanadi
+Answer: b`;
+
+export async function renderExamEditor(root, params, ctx) {
+  const editingId = params.id || null;
+  const isNew = !editingId;
+
+  // ── load ─────────────────────────────────────────────────────────────────
+  let existing = null;
+  let paperMeta = null;
+  const f = {
+    title: '',
+    description: '',
+    instructions: DEFAULT_INSTRUCTIONS,
+    mode: 'cbt',
+    startAt: roundedFuture(),
+    durationMin: 120,
+    windowEnabled: false,
+    endAt: null,
+    marksCorrect: 2,
+    marksWrong: 0.66,
+    showSolutions: true,
+    allowed: new Set(),
+    raw: '',
+    parsed: null,        // { items, warnings }
+    parsedFrom: null,    // raw text that produced `parsed`
+    count: 100,
+    paperSource: 'upload',
+    driveUrl: '',
+    file: null,
+    omrKey: new Array(100).fill(null),
+  };
+
+  if (!isNew) {
+    existing = await getExam(editingId);
+    if (!existing) {
+      setHTML(root, html`<div class="status-page"><h2>Test not found</h2><a class="btn primary mt-3" href="#/admin/exams">Back to tests</a></div>`);
+      return undefined;
+    }
+    const [items, key, meta] = await Promise.all([
+      existing.mode === 'cbt' ? getQuestions(editingId) : Promise.resolve([]),
+      getKey(editingId),
+      existing.mode === 'omr' ? getPaperMeta(editingId) : Promise.resolve(null),
+    ]);
+    paperMeta = meta;
+    Object.assign(f, {
+      title: existing.title,
+      description: existing.description,
+      instructions: existing.instructions,
+      mode: existing.mode,
+      startAt: existing.startAt,
+      durationMin: existing.durationMin,
+      endAt: existing.endAt,
+      windowEnabled: existing.endAt - existing.startAt > existing.durationMin * 60000 + 30000,
+      marksCorrect: existing.marksCorrect,
+      marksWrong: existing.marksWrong,
+      showSolutions: existing.showSolutions,
+      allowed: new Set(existing.allowedUids),
+      count: existing.questionCount || 100,
+    });
+    if (existing.mode === 'cbt') {
+      const full = items.map((q, i) => ({ ...q, answer: key.answers[i] || null, explanation: key.explanations[i] || '' }));
+      f.raw = serializeQuestions(full);
+      f.parsed = parseQuestions(f.raw);
+      f.parsedFrom = f.raw;
+    } else {
+      f.omrKey = Array.from({ length: f.count }, (_, i) => key.answers[i] || null);
+      if (meta?.source === 'drive') { f.paperSource = 'drive'; f.driveUrl = `https://drive.google.com/file/d/${meta.driveId}/view`; }
+    }
+  }
+  if (!ctx.isCurrent()) return undefined;
+
+  let users = [];
+  let userSearch = '';
+  let userGroup = '';
+  let dirty = false;
+  let saving = false;
+  const phase = existing ? examPhase(existing) : 'draft';
+
+  // ── layout ───────────────────────────────────────────────────────────────
+  setHTML(root, html`
+    <div class="container" style="max-width:980px">
+      <div class="breadcrumb"><a href="#/admin/exams">Tests</a> / ${isNew ? 'New test' : html`<a href="#/admin/exams/${editingId}">${existing.title}</a> / Edit`}</div>
+      <div class="page-head">
+        <div><h1>${isNew ? 'Create a test' : 'Edit test'}</h1>
+          <p class="sub">${isNew ? 'Fill the sections below. You can save it as a draft and publish later.' : `Status: ${existing.status === 'published' ? 'Published' : 'Draft'}`}</p></div>
+      </div>
+      ${phase === 'live' || phase === 'ended' ? html`<div class="alert warn mb-3" style="margin-bottom:16px">This test has already ${phase === 'live' ? 'started' : 'ended'}. Changing questions or the answer key changes everyone's results. Changing the schedule affects students who are writing it right now.</div>` : ''}
+      <div id="errors"></div>
+
+      <div class="card">
+        <section class="form-section">
+          <h3>1. Basic details</h3>
+          <p class="lead">Students see the title and description on their dashboard.</p>
+          <div class="stack">
+            <div class="field"><label for="title">Test title *</label><input class="input" id="title" maxlength="120" placeholder="e.g. UPSC Prelims Mock 04 — Polity" value="${f.title}"></div>
+            <div class="field"><label for="desc">Short description</label><input class="input" id="desc" maxlength="240" placeholder="Syllabus, source, or anything students should know" value="${f.description}"></div>
+            <div class="field"><label for="instr">Instructions (one per line)</label><textarea class="textarea" id="instr" rows="5">${f.instructions}</textarea></div>
+          </div>
+        </section>
+
+        <section class="form-section">
+          <h3>2. Test format</h3>
+          <p class="lead">Choose how students will read the questions.</p>
+          <div class="choice-cards">
+            <label class="choice-card"><input type="radio" name="mode" value="cbt" ${f.mode === 'cbt' ? 'checked' : ''} ${!isNew ? 'disabled' : ''}>
+              <div class="t">Online questions (CBT)</div><div class="d">Paste questions as text. Students see one question at a time with a palette — like the real UPSC/SSC computer test.</div></label>
+            <label class="choice-card"><input type="radio" name="mode" value="omr" ${f.mode === 'omr' ? 'checked' : ''} ${!isNew ? 'disabled' : ''}>
+              <div class="t">PDF paper + OMR sheet</div><div class="d">Upload the question paper as a PDF. Students read the PDF and fill bubbles on an OMR sheet.</div></label>
+          </div>
+          ${!isNew ? html`<p class="help small muted mt-1">The format cannot be changed after a test is created.</p>` : ''}
+        </section>
+
+        <section class="form-section" id="paper-section"></section>
+
+        <section class="form-section">
+          <h3>4. Schedule</h3>
+          <p class="lead">Times are in your device's time zone (IST).</p>
+          <div class="grid cols-2">
+            <div class="field"><label for="start">Starts at *</label><input class="input" type="datetime-local" id="start" value="${toLocalInput(f.startAt)}"></div>
+            <div class="field"><label for="dur">Duration *</label><div class="input-group"><input class="input" type="number" id="dur" min="1" max="600" step="1" value="${f.durationMin}"><span class="addon">minutes</span></div></div>
+          </div>
+          <label class="check mt-3"><input type="checkbox" id="win" ${f.windowEnabled ? 'checked' : ''}> Flexible start — students can begin any time until a closing time (each gets the full duration)</label>
+          <div class="field mt-2 ${f.windowEnabled ? '' : 'hidden'}" id="win-field" style="max-width:calc(50% - 8px);min-width:240px">
+            <label for="end">Last moment to submit *</label><input class="input" type="datetime-local" id="end" value="${toLocalInput(f.endAt || f.startAt + f.durationMin * 60000)}">
+          </div>
+          <p class="small muted mt-2" id="sched-summary"></p>
+        </section>
+
+        <section class="form-section">
+          <h3>5. Marking</h3>
+          <div class="chips mb-2" style="margin-bottom:12px">${MARKING_PRESETS.map((p) => html`<button class="chip" type="button" data-preset="${p.id}">${p.label}</button>`)}</div>
+          <div class="grid cols-2">
+            <div class="field"><label for="mc">Marks for a correct answer</label><input class="input" type="number" id="mc" step="0.01" min="0" value="${f.marksCorrect}"></div>
+            <div class="field"><label for="mw">Marks deducted for a wrong answer</label><input class="input" type="number" id="mw" step="0.01" min="0" value="${f.marksWrong}"></div>
+          </div>
+          <label class="check mt-3"><input type="checkbox" id="sol" ${f.showSolutions ? 'checked' : ''}> Show correct answers and explanations to students when I publish the result</label>
+        </section>
+
+        <section class="form-section">
+          <h3>6. Who can take this test</h3>
+          <p class="lead">Only the students you tick here will ever see this test. Other students won't know it exists.</p>
+          <div id="people"></div>
+        </section>
+
+        <div class="sticky-actions">
+          <span class="small muted grow" id="save-hint"></span>
+          <a class="btn ghost" href="${isNew ? '#/admin/exams' : `#/admin/exams/${editingId}`}">Cancel</a>
+          <button class="btn secondary" id="save-draft">${existing?.status === 'published' ? 'Unpublish & save as draft' : 'Save draft'}</button>
+          <button class="btn primary" id="save-pub">${existing?.status === 'published' ? 'Save changes' : 'Save & publish'}</button>
+        </div>
+      </div>
+    </div>`);
+
+  const disposers = [];
+  const markDirty = () => { dirty = true; };
+  root.addEventListener('input', markDirty);
+  root.addEventListener('change', markDirty);
+
+  // ── paper section ────────────────────────────────────────────────────────
+  function drawPaper() {
+    const sec = $('#paper-section', root);
+    if (f.mode === 'cbt') {
+      setHTML(sec, html`
+        <h3>3. Questions</h3>
+        <p class="lead">Paste all questions below. Each question needs four options; add <code>Answer: b</code> under it (or fill the answer key box). Hindi works too.</p>
+        <details class="mb-2" style="margin-bottom:12px"><summary class="small" style="cursor:pointer;color:var(--brand-2);font-weight:600">See the format / insert a sample</summary>
+          <pre class="explain mono" style="font-size:12.5px">${SAMPLE}</pre>
+        </details>
+        <textarea class="textarea code" id="q-raw" spellcheck="false" placeholder="Q1. Question text…&#10;(a) … (b) … (c) … (d) …&#10;Answer: a">${f.raw}</textarea>
+        <div class="field mt-3"><label for="q-key">Answer key (optional — use if answers are not written under each question)</label>
+          <input class="input mono" id="q-key" placeholder="e.g.  1-b 2-c 3-a …   or   bcadbac…"></div>
+        <div class="row mt-3"><button class="btn secondary" type="button" id="parse-btn">Check questions</button><button class="btn ghost" type="button" id="insert-sample">Insert sample questions</button><span class="small muted" id="parse-status"></span></div>
+        <div id="q-preview" class="mt-3"></div>`);
+      $('#q-raw', sec).oninput = (e) => { f.raw = e.target.value; $('#parse-status', sec).textContent = f.raw === f.parsedFrom ? '' : 'Changed — press Check questions.'; };
+      $('#parse-btn', sec).onclick = () => { runParse(); };
+      $('#insert-sample', sec).onclick = () => {
+        const ta = $('#q-raw', sec);
+        ta.value = ta.value.trim() ? `${ta.value.trim()}\n\n${SAMPLE}` : SAMPLE;
+        f.raw = ta.value;
+        runParse();
+      };
+      if (f.parsed) drawPreview();
+    } else {
+      setHTML(sec, html`
+        <h3>3. Question paper & answer key</h3>
+        <p class="lead">Upload the PDF and set the correct answer for each question.</p>
+        <div class="field" style="max-width:260px"><label for="omr-count">Number of questions *</label><input class="input" type="number" id="omr-count" min="1" max="${MAX_QUESTIONS}" value="${f.count}"></div>
+        <div class="mt-3">
+          <div class="seg"><button type="button" data-src="upload" class="${f.paperSource === 'upload' ? 'active' : ''}">Upload PDF</button><button type="button" data-src="drive" class="${f.paperSource === 'drive' ? 'active' : ''}">Google Drive link</button></div>
+        </div>
+        <div class="mt-3" id="src-box"></div>
+        <div class="section-title mt-4">Answer key</div>
+        <div class="row"><input class="input mono grow" id="omr-key-text" placeholder="Paste key: 1-b 2-c 3-a …  or  bcadbac…"><button class="btn secondary" type="button" id="omr-fill">Fill</button></div>
+        <p class="help small muted mt-1">Or click the bubbles. Leave a question empty to drop it (it will not be counted).</p>
+        <div class="key-grid mt-2" id="omr-key"></div>
+        <p class="small muted mt-1" id="omr-key-count"></p>`);
+      const countEl = $('#omr-count', sec);
+      countEl.onchange = () => {
+        const n = Math.max(1, Math.min(MAX_QUESTIONS, Math.round(Number(countEl.value) || 0)));
+        countEl.value = n;
+        f.count = n;
+        f.omrKey = Array.from({ length: n }, (_, i) => f.omrKey[i] || null);
+        drawKeyGrid();
+      };
+      $$('[data-src]', sec).forEach((b) => {
+        b.onclick = () => { f.paperSource = b.dataset.src; dirty = true; $$('[data-src]', sec).forEach((x) => x.classList.toggle('active', x === b)); drawSource(); };
+      });
+      $('#omr-fill', sec).onclick = () => {
+        const r = parseAnswerKey($('#omr-key-text', sec).value, f.count);
+        if (r.error) toast(r.error, 'warn', 6000);
+        if (r.filled) { f.omrKey = r.key; dirty = true; drawKeyGrid(); toast(`${r.filled} answers filled.`, 'success'); }
+      };
+      drawSource();
+      drawKeyGrid();
+    }
+  }
+
+  function drawSource() {
+    const box = $('#src-box', root);
+    if (!box) return;
+    if (f.paperSource === 'drive') {
+      setHTML(box, html`
+        <div class="field"><label for="drive">Google Drive link to the PDF</label><input class="input" id="drive" placeholder="https://drive.google.com/file/d/…/view" value="${f.driveUrl}">
+          <div class="help">In Drive: Share → General access → "Anyone with the link". Note: anyone who gets this link can open the paper, so uploading is safer.</div></div>`);
+      $('#drive', box).oninput = (e) => { f.driveUrl = e.target.value.trim(); };
+      return;
+    }
+    const current = f.file
+      ? html`<strong>${f.file.name}</strong> · ${fmtBytes(f.file.size)} <span class="badge info">Will upload on save</span>`
+      : paperMeta?.source === 'upload' ? html`Current paper: <strong>${paperMeta.fileName || 'paper.pdf'}</strong> · ${fmtBytes(paperMeta.size || 0)}` : html`No PDF uploaded yet.`;
+    setHTML(box, html`
+      <label class="dropzone" id="dz">
+        <input type="file" accept="application/pdf,.pdf" id="pdf-file" class="sr-only">
+        <div style="font-size:28px">📄</div>
+        <div><strong>Click to choose a PDF</strong> or drag it here</div>
+        <div class="small muted mt-1">Max ${fmtBytes(PDF_MAX_BYTES)}. The file is stored privately and opens for students only when the test starts.</div>
+      </label>
+      <p class="small mt-2">${current}</p>`);
+    const input = $('#pdf-file', box);
+    const dz = $('#dz', box);
+    const take = (file) => {
+      if (!file) return;
+      if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') { toast('Please choose a PDF file.', 'warn'); return; }
+      if (file.size > PDF_MAX_BYTES) { toast(`This PDF is ${fmtBytes(file.size)}. Maximum is ${fmtBytes(PDF_MAX_BYTES)} — compress it first.`, 'warn', 6000); return; }
+      f.file = file;
+      dirty = true;
+      drawSource();
+    };
+    input.onchange = () => take(input.files[0]);
+    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('drag'); };
+    dz.ondragleave = () => dz.classList.remove('drag');
+    dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('drag'); take(e.dataTransfer.files[0]); };
+  }
+
+  function drawKeyGrid() {
+    const grid = $('#omr-key', root);
+    if (!grid) return;
+    setHTML(grid, html`${f.omrKey.map((k, i) => html`
+      <div class="omr-row"><span class="qn">${i + 1}</span>${OPTION_KEYS.map((o) => html`<button type="button" class="bubble ${k === o ? 'on' : ''}" data-kq="${i}" data-ko="${o}">${o}</button>`)}</div>`)}`);
+    updateKeyCount();
+  }
+  function updateKeyCount() {
+    const el = $('#omr-key-count', root);
+    if (el) el.textContent = `${f.omrKey.filter(Boolean).length} of ${f.count} answers set.`;
+  }
+  disposers.push(on(root, 'click', '[data-kq]', (e, b) => {
+    const i = Number(b.dataset.kq);
+    f.omrKey[i] = f.omrKey[i] === b.dataset.ko ? null : b.dataset.ko;
+    dirty = true;
+    $$(`[data-kq="${i}"]`, root).forEach((x) => x.classList.toggle('on', f.omrKey[i] === x.dataset.ko));
+    updateKeyCount();
+  }));
+
+  function runParse() {
+    const raw = $('#q-raw', root)?.value ?? f.raw;
+    f.raw = raw;
+    const parsed = parseQuestions(raw);
+    const keyText = $('#q-key', root)?.value || '';
+    if (keyText.trim()) {
+      const k = parseAnswerKey(keyText, parsed.items.length);
+      if (k.error) toast(k.error, 'warn', 6000);
+      k.key.forEach((a, i) => { if (a) parsed.items[i].answer = a; });
+      parsed.warnings = parsed.warnings.filter((w) => !/no answer given/.test(w) || !k.key[Number(w.match(/^Q(\d+)/)[1]) - 1]);
+    }
+    if (parsed.items.length > MAX_QUESTIONS) parsed.warnings.unshift(`Only ${MAX_QUESTIONS} questions are allowed in one test.`);
+    f.parsed = parsed;
+    f.parsedFrom = raw;
+    const st = $('#parse-status', root);
+    if (st) st.textContent = '';
+    drawPreview();
+    return parsed;
+  }
+
+  function drawPreview() {
+    const box = $('#q-preview', root);
+    if (!box || !f.parsed) return;
+    const { items, warnings } = f.parsed;
+    if (!items.length) { setHTML(box, html`<div class="alert warn">No questions found. Check the format above.</div>`); return; }
+    const noAns = items.filter((q) => !q.answer).length;
+    setHTML(box, html`
+      <div class="alert ${warnings.length ? 'warn' : 'ok'}">
+        <div><strong>${plural(items.length, 'question')} found.</strong> ${noAns ? `${noAns} without an answer (they will not be scored until you set one).` : 'All have answers.'}
+          ${warnings.length ? html`<ul>${warnings.slice(0, 12).map((w) => html`<li>${w}</li>`)}${warnings.length > 12 ? html`<li>…and ${warnings.length - 12} more</li>` : ''}</ul>` : ''}</div>
+      </div>
+      <div class="q-preview mt-2">${items.map((q, i) => html`
+        <div class="item">
+          <div class="row between" style="align-items:flex-start">
+            <div class="pre" style="font-weight:600;flex:1">Q${i + 1}. ${q.text || html`<span style="color:var(--bad)">[empty]</span>`}</div>
+            <select class="select" style="width:auto;height:32px" data-ans="${i}" aria-label="Answer for question ${i + 1}">
+              <option value="">Answer?</option>${OPTION_KEYS.map((k) => html`<option value="${k}" ${q.answer === k ? 'selected' : ''}>${k.toUpperCase()}</option>`)}
+            </select>
+          </div>
+          <div class="opts">${OPTION_KEYS.map((k, oi) => html`<div class="${q.answer === k ? 'ans' : ''}">(${k}) ${q.options[oi] || html`<span style="color:var(--bad)">missing</span>`}</div>`)}</div>
+          ${q.explanation ? html`<div class="small muted mt-1 pre">💡 ${q.explanation}</div>` : ''}
+        </div>`)}</div>`);
+  }
+  // answer changed from the preview dropdown → write it back into the text so text stays the source of truth
+  disposers.push(on(root, 'change', '[data-ans]', (e, sel) => {
+    const i = Number(sel.dataset.ans);
+    const items = f.parsed.items.map((q, j) => (j === i ? { ...q, answer: sel.value || null } : q));
+    f.raw = serializeQuestions(items);
+    const ta = $('#q-raw', root);
+    if (ta) ta.value = f.raw;
+    f.parsed = parseQuestions(f.raw);
+    f.parsedFrom = f.raw;
+    drawPreview();
+  }));
+
+  // ── schedule ─────────────────────────────────────────────────────────────
+  function readSchedule() {
+    const startAt = fromLocalInput($('#start', root).value);
+    const durationMin = Math.round(Number($('#dur', root).value));
+    const windowEnabled = $('#win', root).checked;
+    const endInput = fromLocalInput($('#end', root).value);
+    const endAt = startAt == null || !durationMin ? null : windowEnabled ? endInput : startAt + durationMin * 60000;
+    return { startAt, durationMin, windowEnabled, endAt };
+  }
+  function updateSchedSummary() {
+    const s = readSchedule();
+    const el = $('#sched-summary', root);
+    if (s.startAt == null || !s.durationMin || s.endAt == null) { el.textContent = ''; return; }
+    el.textContent = s.windowEnabled
+      ? `Open from ${fmtDateTime(s.startAt)} to ${fmtDateTime(s.endAt)}. Each student gets ${s.durationMin} min from when they press Start (less if they start late).`
+      : `Everyone writes together: ${fmtDateTime(s.startAt)} → ${fmtDateTime(s.endAt)}.`;
+  }
+  $('#win', root).onchange = (e) => {
+    $('#win-field', root).classList.toggle('hidden', !e.target.checked);
+    if (e.target.checked) {
+      const s = readSchedule();
+      const endEl = $('#end', root);
+      if (s.startAt != null && (!fromLocalInput(endEl.value) || fromLocalInput(endEl.value) <= s.startAt + s.durationMin * 60000)) {
+        endEl.value = toLocalInput(s.startAt + (s.durationMin + 24 * 60) * 60000);
+      }
+    }
+    updateSchedSummary();
+  };
+  ['#start', '#dur', '#end'].forEach((sel) => { $(sel, root).addEventListener('input', updateSchedSummary); });
+  updateSchedSummary();
+
+  $$('[data-preset]', root).forEach((b) => {
+    b.onclick = () => {
+      const p = MARKING_PRESETS.find((x) => x.id === b.dataset.preset);
+      $('#mc', root).value = p.correct;
+      $('#mw', root).value = p.wrong;
+      dirty = true;
+    };
+  });
+
+  $$('input[name="mode"]', root).forEach((r) => {
+    r.onchange = () => { f.mode = r.value; drawPaper(); };
+  });
+
+  // ── participants ─────────────────────────────────────────────────────────
+  function drawPeople() {
+    const box = $('#people', root);
+    const pool = users.filter((u) => u.status === 'approved');
+    const groups = [...new Set(pool.map((u) => u.group).filter(Boolean))].sort();
+    const q = userSearch.toLowerCase();
+    const shown = pool.filter((u) => (!userGroup || u.group === userGroup) && (!q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)));
+    const unknown = [...f.allowed].filter((id) => !pool.some((u) => u.uid === id));
+    const hadFocus = document.activeElement?.id === 'p-search';
+    setHTML(box, html`
+      <div class="toolbar">
+        <input class="input" id="p-search" type="search" placeholder="Search students" value="${userSearch}">
+        ${groups.length ? html`<div class="chips"><button type="button" class="chip ${!userGroup ? 'active' : ''}" data-pg="">Everyone</button>${groups.map((g) => html`<button type="button" class="chip ${userGroup === g ? 'active' : ''}" data-pg="${g}">${g}</button>`)}</div>` : ''}
+      </div>
+      <div class="row between mb-2" style="margin-bottom:10px">
+        <strong>${f.allowed.size} selected</strong>
+        <div class="row"><button type="button" class="btn secondary sm" id="p-all">Select ${userGroup ? `all in “${userGroup}”` : 'all shown'}</button><button type="button" class="btn ghost sm" id="p-none">Clear</button></div>
+      </div>
+      ${pool.length ? html`<div class="user-pick">${shown.map((u) => html`
+          <label><input type="checkbox" data-pu="${u.uid}" ${f.allowed.has(u.uid) ? 'checked' : ''}>
+            <span class="avatar">${initials(u.name)}</span>
+            <span class="grow" style="min-width:0"><span style="font-weight:600">${u.name}</span>${isAdminEmail(u.email) ? html` <span class="badge info">You</span>` : ''}<br><span class="small muted">${u.email}</span></span>
+            ${u.group ? html`<span class="badge violet">${u.group}</span>` : ''}
+          </label>`)}${shown.length ? '' : html`<div class="empty small">No match.</div>`}</div>`
+        : html`<div class="alert info">No approved students yet. Approve sign-up requests on the <a href="#/admin/users">Students</a> page — you can save this test as a draft meanwhile.</div>`}
+      ${unknown.length ? html`<p class="small muted mt-2">${plural(unknown.length, 'selected account is', 'selected accounts are')} no longer approved and will not see the test.</p>` : ''}`);
+    const s = $('#p-search', box);
+    s.oninput = () => { userSearch = s.value; drawPeople(); };
+    if (hadFocus) { const n = $('#p-search', box); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
+    $$('[data-pg]', box).forEach((b) => { b.onclick = () => { userGroup = b.dataset.pg; drawPeople(); }; });
+    $('#p-all', box).onclick = () => { shown.forEach((u) => f.allowed.add(u.uid)); dirty = true; drawPeople(); };
+    $('#p-none', box).onclick = () => { f.allowed.clear(); dirty = true; drawPeople(); };
+  }
+  disposers.push(on(root, 'change', '[data-pu]', (e, cb) => {
+    if (cb.checked) f.allowed.add(cb.dataset.pu); else f.allowed.delete(cb.dataset.pu);
+    const strong = $('#people strong', root);
+    if (strong) strong.textContent = `${f.allowed.size} selected`;
+  }));
+
+  const unsubUsers = watchAllUsers((list) => { users = list; drawPeople(); }, (e) => toast(friendlyError(e), 'error'));
+
+  drawPaper();
+
+  // ── save ─────────────────────────────────────────────────────────────────
+  function collect() {
+    const errors = [];
+    const title = $('#title', root).value.trim();
+    const sched = readSchedule();
+    const mc = Number($('#mc', root).value);
+    const mw = Number($('#mw', root).value);
+    if (!title) errors.push('Give the test a title.');
+    if (sched.startAt == null) errors.push('Choose when the test starts.');
+    if (!Number.isInteger(sched.durationMin) || sched.durationMin < 1 || sched.durationMin > 600) errors.push('Duration must be between 1 and 600 minutes.');
+    if (sched.windowEnabled && (sched.endAt == null || sched.endAt <= sched.startAt)) errors.push('The closing time must be after the start time.');
+    if (!(mc > 0)) errors.push('Marks for a correct answer must be more than 0.');
+    if (!(mw >= 0)) errors.push('Negative marks cannot be less than 0.');
+
+    let items = null;
+    let key = null;
+    let explanations = [];
+    let questionCount = 0;
+    if (f.mode === 'cbt') {
+      const parsed = f.raw === f.parsedFrom && f.parsed ? f.parsed : runParse();
+      items = parsed.items;
+      if (!items.length) errors.push('Add at least one question (section 3).');
+      if (items.length > MAX_QUESTIONS) errors.push(`Only ${MAX_QUESTIONS} questions are allowed.`);
+      const bad = items.findIndex((q) => !q.text || q.options.filter(Boolean).length < 2);
+      if (bad >= 0) errors.push(`Question ${bad + 1} needs text and at least two options.`);
+      key = items.map((q) => q.answer || null);
+      explanations = items.map((q) => q.explanation || '');
+      questionCount = items.length;
+    } else {
+      questionCount = f.count;
+      key = f.omrKey.slice(0, f.count);
+      if (f.paperSource === 'upload' && !f.file && paperMeta?.source !== 'upload') errors.push('Upload the question paper PDF (section 3).');
+      if (f.paperSource === 'drive' && !driveFileId(f.driveUrl)) errors.push('Paste a valid Google Drive file link (section 3).');
+    }
+    return {
+      errors,
+      data: {
+        title,
+        description: $('#desc', root).value.trim(),
+        instructions: $('#instr', root).value.trim(),
+        mode: f.mode,
+        paperSource: f.mode === 'cbt' ? 'questions' : f.paperSource,
+        startAt: sched.startAt,
+        endAt: sched.endAt,
+        durationMin: sched.durationMin,
+        questionCount,
+        marksCorrect: mc,
+        marksWrong: mw,
+        showSolutions: $('#sol', root).checked,
+        allowedUids: [...f.allowed],
+        hasKey: (key || []).some(Boolean),
+      },
+      items,
+      key,
+      explanations,
+    };
+  }
+
+  async function save(publish) {
+    if (saving) return;
+    const { errors, data, items, key, explanations } = collect();
+    const errBox = $('#errors', root);
+    if (errors.length) {
+      setHTML(errBox, html`<div class="alert bad" style="margin-bottom:16px"><div><strong>Please fix these:</strong><ul>${errors.map((e) => html`<li>${e}</li>`)}</ul></div></div>`);
+      errBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    setHTML(errBox, '');
+
+    if (publish) {
+      const warnings = [];
+      if (!data.allowedUids.length) warnings.push('No student is selected, so nobody will see this test.');
+      const missing = key.filter((k) => !k).length;
+      if (missing) warnings.push(`${plural(missing, 'question')} ${missing === 1 ? 'has' : 'have'} no answer and will not be scored (you can add answers later).`);
+      if (data.startAt < now() && phase !== 'live' && phase !== 'ended') warnings.push('The start time is in the past, so the test will be live immediately.');
+      if (warnings.length && !(await confirmDialog(html`<ul style="margin:0;padding-left:18px">${warnings.map((w) => html`<li>${w}</li>`)}</ul>`, { title: 'Publish anyway?', okLabel: 'Publish' }))) return;
+    } else if (existing?.status === 'published' && !(await confirmDialog('Students will no longer see this test until you publish it again.', { title: 'Unpublish this test?', okLabel: 'Unpublish', danger: true }))) {
+      return;
+    }
+
+    saving = true;
+    const id = editingId || newExamId();
+    data.status = publish ? 'published' : 'draft';
+    const steps = html`<div class="stack sm"><p id="save-step" class="muted-strong">Saving…</p><div class="progress"><span id="save-bar" style="width:5%"></span></div></div>`;
+    let closeModal = () => {};
+    modal({ title: 'Saving test', body: steps, actions: [], dismissible: false, onMount: (m, close) => { closeModal = close; } });
+    const step = (msg, pct) => {
+      const s = document.getElementById('save-step');
+      const b = document.getElementById('save-bar');
+      if (s) s.textContent = msg;
+      if (b && pct != null) b.style.width = `${pct}%`;
+    };
+
+    try {
+      if (isNew) { step('Creating test…', 10); await saveExamDoc(id, { ...data, status: 'draft' }, true); }
+      if (f.mode === 'cbt') {
+        step('Saving questions…', 40);
+        await saveQuestions(id, items);
+      } else if (f.paperSource === 'upload' && f.file) {
+        await uploadPaper(id, f.file, (p) => step(`Uploading PDF… ${Math.round(p * 100)}%`, 20 + p * 60));
+        f.file = null;
+      } else if (f.paperSource === 'drive') {
+        step('Saving paper link…', 50);
+        await setDrivePaper(id, driveFileId(f.driveUrl));
+      }
+      step('Saving answer key…', 85);
+      await saveKey(id, key, explanations);
+      step(publish ? 'Publishing…' : 'Saving…', 95);
+      await saveExamDoc(id, data, false);
+      step('Done', 100);
+      dirty = false;
+      closeModal(true);
+      toast(publish ? 'Test published.' : 'Draft saved.', 'success');
+      location.hash = `#/admin/exams/${id}`;
+    } catch (err) {
+      logError('saveExam', err);
+      closeModal(false);
+      setHTML(errBox, html`<div class="alert bad" style="margin-bottom:16px">Could not save: ${friendlyError(err)}${isNew ? ' A draft may have been created — check the Tests page.' : ''}</div>`);
+      errBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } finally {
+      saving = false;
+    }
+  }
+
+  $('#save-draft', root).onclick = () => save(false);
+  $('#save-pub', root).onclick = () => save(true);
+
+  const onBeforeUnload = (e) => { if (dirty && !saving) { e.preventDefault(); e.returnValue = ''; } };
+  window.addEventListener('beforeunload', onBeforeUnload);
+
+  return () => {
+    unsubUsers();
+    disposers.forEach((d) => d());
+    root.removeEventListener('input', markDirty);
+    root.removeEventListener('change', markDirty);
+    window.removeEventListener('beforeunload', onBeforeUnload);
+  };
+}
+
+function roundedFuture() {
+  const d = new Date(now() + 24 * 3600 * 1000);
+  d.setHours(10, 0, 0, 0);
+  return d.getTime();
+}
