@@ -175,6 +175,11 @@ export function watchMyExams(uid, cb, onErr) {
   return onSnapshot(q, (qs) => cb(qs.docs.map(normExam)), (e) => { logError('watchMyExams', e); onErr?.(e); });
 }
 
+export async function getMyExams(uid) {
+  const qs = await getDocs(query(collection(db, 'exams'), where('visibleTo', 'array-contains', uid)));
+  return qs.docs.map(normExam);
+}
+
 export function watchExam(id, cb, onErr) {
   return onSnapshot(examRef(id), (s) => cb(s.exists() ? normExam(s) : null), (e) => {
     if (e?.code !== 'permission-denied') logError('watchExam', e); // not assigned → handled by the view

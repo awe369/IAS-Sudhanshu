@@ -47,3 +47,35 @@ export function questionStatus(i, answers, marked, visited) {
   if (visited && visited.has(i)) return 'skipped';
   return 'unseen';
 }
+
+/** Per-section tally for one attempt. items: [{section}], key: ['a',null…], answers: {0:'a'} */
+export function sectionBreakdown(items, key, answers) {
+  const out = new Map();
+  const a = answers || {};
+  (items || []).forEach((q, i) => {
+    const k = key?.[i];
+    if (!k) return; // dropped / unknown answer
+    const name = (q && q.section) || 'General';
+    const s = out.get(name) || { name, total: 0, correct: 0, wrong: 0, skipped: 0 };
+    const mine = a[i] ?? a[String(i)] ?? null;
+    s.total += 1;
+    if (!mine) s.skipped += 1; else if (mine === k) s.correct += 1; else s.wrong += 1;
+    out.set(name, s);
+  });
+  return [...out.values()];
+}
+
+/** Merge many per-test section lists into one, weakest accuracy first. */
+export function mergeSections(lists) {
+  const m = new Map();
+  for (const list of lists) {
+    for (const s of list) {
+      const t = m.get(s.name) || { name: s.name, total: 0, correct: 0, wrong: 0, skipped: 0 };
+      t.total += s.total; t.correct += s.correct; t.wrong += s.wrong; t.skipped += s.skipped;
+      m.set(s.name, t);
+    }
+  }
+  return [...m.values()]
+    .map((s) => ({ ...s, accuracy: s.correct + s.wrong ? Math.round((s.correct / (s.correct + s.wrong)) * 1000) / 10 : null }))
+    .sort((x, y) => (x.accuracy ?? 101) - (y.accuracy ?? 101) || y.total - x.total);
+}

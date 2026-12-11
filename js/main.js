@@ -11,6 +11,7 @@ import {
 } from './util.js';
 import { renderLogin, takePendingName, renderAccountStatus } from './views/auth.js';
 import { renderDashboard } from './views/dashboard.js';
+import { renderProgress } from './views/progress.js';
 import { renderRunner } from './views/runner.js';
 import { renderResult } from './views/result.js';
 import { renderAdminHome, renderAdminUsers } from './views/admin-users.js';
@@ -26,6 +27,7 @@ const ROUTES = [
   { path: '/login', access: 'public', view: renderLogin },
   { path: '/account', access: 'any', view: renderAccountStatus },
   { path: '/dashboard', access: 'member', view: renderDashboard, nav: 'dashboard' },
+  { path: '/progress', access: 'member', view: renderProgress, nav: 'progress' },
   { path: '/exam/:id', access: 'member', view: renderRunner, fullscreen: true },
   { path: '/result/:id', access: 'member', view: renderResult, nav: 'dashboard' },
   { path: '/admin', access: 'admin', view: renderAdminHome, nav: 'admin' },
@@ -136,8 +138,10 @@ function renderTopbar(active) {
     links.push(['exams', '#/admin/exams', 'Tests']);
     links.push(['users', '#/admin/users', 'Students', pendingCount]);
     links.push(['dashboard', '#/dashboard', 'My tests']);
+    links.push(['progress', '#/progress', 'My progress']);
   } else if (approved) {
     links.push(['dashboard', '#/dashboard', 'My tests']);
+    links.push(['progress', '#/progress', 'My progress']);
   }
   setHTML(nav, html`${links.map(([k, href, label, count]) => html`
     <a href="${href}" class="${k === active ? 'active' : ''}">${label}${count ? html`<span class="count">${count}</span>` : ''}</a>`)}`);
