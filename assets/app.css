@@ -609,3 +609,14 @@ body.exam-mode { background: #eef1f7; }
   .rb-tools .rb-select { flex: 1; }
   .rb-tools #fs-minus, .rb-tools #fs-plus { display: inline-flex; }
 }
+
+/* question text blocks (richText) */
+.q-text, .q-text .q-en, .q-text .q-hi { white-space: normal; }
+.ql { white-space: pre-wrap; margin: 3px 0; }
+.ql.gap { height: 8px; }
+.ql.item { padding-left: 1.7em; text-indent: -1.7em; }
+.ql strong { font-weight: 800; color: var(--text); }
+.ql strong.neg { color: #b42318; background: #fdecea; border-radius: 4px; padding: 0 4px; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; text-decoration-color: rgba(180, 35, 24, .45); }
+.q-table.q-match { width: min(100%, 720px); }
+.q-table.q-match td { width: 50%; }
+.q-table.q-match th { background: var(--brand-soft); color: var(--brand); }
