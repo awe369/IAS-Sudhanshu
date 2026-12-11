@@ -1,0 +1,403 @@
+"""
+End-to-end run of the portal in a real Chromium against tests/fake-firebase.js.
+
+  python3 tests/e2e.py [--pdf PATH] [--pdfjs DIR] [--shots DIR]
+
+Serves the repo on localhost, swaps js/firebase.js for the fake, and walks:
+sign-up → approval → create CBT + OMR tests → students write them → publish → results.
+"""
+import argparse, datetime, functools, http.server, os, sys, threading, time
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ap = argparse.ArgumentParser()
+ap.add_argument('--pdf', default='/home/claude/pgt-paper.pdf')
+ap.add_argument('--pdfjs', default='/home/claude/emu/node_modules/pdfjs-dist/build')
+ap.add_argument('--shots', default='/home/claude/shots')
+args = ap.parse_args()
+os.makedirs(args.shots, exist_ok=True)
+
+PORT = 8765
+Handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=ROOT)
+Handler.log_message = lambda *a: None
+srv = http.server.ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+BASE = f'http://127.0.0.1:{PORT}/index.html'
+
+ADMIN = ('hc80520@gmail.com', 'Sudhanshu Patel')
+errors = []
+step_no = 0
+
+
+def step(msg):
+    global step_no
+    step_no += 1
+    print(f'[{step_no:02d}] {msg}', flush=True)
+
+
+def shot(page, name):
+    page.screenshot(path=os.path.join(args.shots, f'{name}.png'), full_page=False)
+
+
+def route_all(ctx):
+    fake = open(os.path.join(ROOT, 'tests', 'fake-firebase.js'), 'rb').read()
+    ctx.route('**/js/firebase.js*', lambda r: r.fulfill(body=fake, content_type='text/javascript'))
+    ctx.route('**/pdf.min.js', lambda r: r.fulfill(path=os.path.join(args.pdfjs, 'pdf.min.js'), content_type='text/javascript'))
+    ctx.route('**/pdf.worker.min.js', lambda r: r.fulfill(path=os.path.join(args.pdfjs, 'pdf.worker.min.js'), content_type='text/javascript'))
+    ctx.route('https://fonts.googleapis.com/**', lambda r: r.fulfill(body='', content_type='text/css'))
+    ctx.route('https://fonts.gstatic.com/**', lambda r: r.abort())
+
+
+def watch(page, who):
+    page.on('console', lambda m: m.type == 'error' and errors.append(f'{who} console: {m.text}'))
+    page.on('pageerror', lambda e: errors.append(f'{who} pageerror: {e}'))
+
+
+def google_login(page, email, name):
+    page.evaluate("([e,n]) => localStorage.setItem('__fake_google', JSON.stringify({email:e,name:n}))", [email, name])
+    page.click('#google-btn')
+
+
+def sign_out(page):
+    if not page.locator('#user-btn').is_visible():
+        page.goto(BASE + '#/')
+    page.click('#user-btn')
+    page.click('#signout-btn')
+    expect(page.locator('#google-btn')).to_be_visible()
+
+
+def local_dt(minutes_from_now):
+    t = datetime.datetime.now() + datetime.timedelta(minutes=minutes_from_now)
+    return t.strftime('%Y-%m-%dT%H:%M')
+
+
+def run(p):
+    browser = p.chromium.launch()
+    ctx = browser.new_context(viewport={'width': 1366, 'height': 860})
+    route_all(ctx)
+    page = ctx.new_page()
+    globals()['PAGE'] = page
+    watch(page, 'main')
+    page.set_default_timeout(8000)
+
+    step('Open portal → login page')
+    page.goto(BASE)
+    page.evaluate('localStorage.clear()')
+    page.reload()
+    expect(page.locator('#google-btn')).to_be_visible()
+    shot(page, '01-login')
+
+    step('Ravi creates an account with e-mail → waiting for approval')
+    page.click('#switch')
+    page.fill('#f-name', 'Ravi Kumar')
+    page.fill('#f-email', 'ravi@example.com')
+    page.fill('#f-pass', 'secret123')
+    page.click('#submit-btn')
+    expect(page.locator('h1', has_text='Waiting for approval')).to_be_visible()
+    shot(page, '02-pending')
+    # pending users cannot open member pages
+    page.goto(BASE + '#/dashboard')
+    expect(page.locator('h1', has_text='Waiting for approval')).to_be_visible()
+    sign_out(page)
+
+    step('Priya signs in with Google → pending')
+    google_login(page, 'priya@example.com', 'Priya Singh')
+    expect(page.locator('h1', has_text='Waiting for approval')).to_be_visible()
+    sign_out(page)
+
+    step('Mohan signs in → pending (will be rejected)')
+    google_login(page, 'mohan@example.com', 'Mohan Lal')
+    expect(page.locator('h1', has_text='Waiting for approval')).to_be_visible()
+    sign_out(page)
+
+    step('Admin signs in → overview shows 3 requests')
+    google_login(page, *ADMIN)
+    expect(page.get_by_text('Welcome back, Sudhanshu')).to_be_visible()
+    expect(page.locator('.nav .count')).to_have_text('3')
+    shot(page, '03-admin-overview')
+
+    step('Approve Ravi into group UPSC from overview')
+    page.locator('tr', has_text='Ravi Kumar').get_by_role('button', name='Approve').click()
+    page.fill('#ap-group', 'UPSC')
+    page.locator('.modal').get_by_role('button', name='Approve').click()
+    expect(page.locator('.nav .count')).to_have_text('2')
+
+    step('Students page: approve Priya as PGT, reject Mohan')
+    page.click('.nav >> text=Students')
+    page.locator('tr', has_text='Priya Singh').get_by_role('button', name='Approve').click()
+    page.fill('#ap-group', 'PGT')
+    page.locator('.modal').get_by_role('button', name='Approve').click()
+    page.locator('tr', has_text='Mohan Lal').get_by_role('button', name='Reject').click()
+    expect(page.get_by_text('No pending requests')).to_be_visible()
+    page.click('.tabs >> text=Approved')
+    expect(page.locator('tr', has_text='Priya Singh')).to_contain_text('PGT')
+    shot(page, '04-students')
+
+    step('Create CBT test for UPSC group only')
+    page.goto(BASE + '#/admin/exams/new')
+    page.fill('#title', 'UPSC Prelims Mock 01 — Polity')
+    page.fill('#desc', 'Indian Polity, Laxmikanth ch 1–10')
+    page.click('#insert-sample')
+    raw = page.input_value('#q-raw')
+    raw += """
+
+Q3. Who is the ex-officio Chairman of the Rajya Sabha?
+(a) President (b) Vice-President (c) Speaker (d) Prime Minister
+Answer: b
+
+Q4. Fundamental Duties were added by which amendment?
+(a) 42nd
+(b) 44th
+(c) 73rd
+(d) 86th
+"""
+    page.fill('#q-raw', raw)
+    page.fill('#q-key', '4-a')
+    page.click('#parse-btn')
+    expect(page.locator('#q-preview')).to_contain_text('4 questions found')
+    expect(page.locator('#q-preview')).to_contain_text('All have answers')
+    page.fill('#start', local_dt(-1))
+    page.fill('#dur', '30')
+    page.click('[data-preset="upsc-gs"]')
+    page.click('.chip[data-pg="UPSC"]')
+    page.click('#p-all')
+    expect(page.locator('#people strong').first).to_have_text('1 selected')
+    shot(page, '05-editor-cbt')
+    page.click('#save-pub')
+    page.locator('.modal').get_by_role('button', name='Publish').click()  # "start in the past" warning
+    expect(page.locator('h1', has_text='UPSC Prelims Mock 01')).to_be_visible()
+    cbt_url = page.url
+    cbt_id = cbt_url.split('/admin/exams/')[1]
+    expect(page.locator('.badge.live').first).to_be_visible()
+    shot(page, '06-monitor-cbt')
+
+    step('Admin previews the CBT paper')
+    page.click('text=Preview')
+    expect(page.locator('#qtext')).to_contain_text('President can promulgate')
+    shot(page, '07-preview')
+    page.click('#submit-top')
+    page.locator('.modal').get_by_role('button', name='Submit now').click()
+    expect(page.locator('h1', has_text='UPSC Prelims Mock 01')).to_be_visible()
+
+    step('Create OMR test with uploaded PDF for PGT group')
+    page.goto(BASE + '#/admin/exams/new')
+    page.fill('#title', 'PGT Hindi Mock')
+    page.check('input[name="mode"][value="omr"]')
+    page.fill('#omr-count', '10')
+    page.dispatch_event('#omr-count', 'change')
+    page.set_input_files('#pdf-file', args.pdf)
+    expect(page.locator('#src-box')).to_contain_text('Will upload on save')
+    page.fill('#omr-key-text', 'abcdabcdab')
+    page.click('#omr-fill')
+    expect(page.locator('#omr-key-count')).to_have_text('10 of 10 answers set.')
+    page.fill('#start', local_dt(-1))
+    page.fill('#dur', '20')
+    page.click('[data-preset="no-negative"]')
+    page.click('.chip[data-pg="PGT"]')
+    page.click('#p-all')
+    shot(page, '08-editor-omr')
+    page.click('#save-pub')
+    page.locator('.modal').get_by_role('button', name='Publish').click()
+    expect(page.locator('h1', has_text='PGT Hindi Mock')).to_be_visible(timeout=15000)
+    omr_id = page.url.split('/admin/exams/')[1]
+
+    step('Create a future draft test (nobody should see it)')
+    page.goto(BASE + '#/admin/exams/new')
+    page.fill('#title', 'Draft for later')
+    page.fill('#q-raw', 'Q1. x?\n(a) 1 (b) 2 (c) 3 (d) 4\nAnswer: a')
+    page.fill('#start', local_dt(120))
+    page.click('#save-draft')
+    expect(page.locator('h1', has_text='Draft for later')).to_be_visible()
+    sign_out(page)
+
+    step('Ravi sees only the UPSC test')
+    page.fill('#f-email', 'ravi@example.com')
+    page.fill('#f-pass', 'secret123')
+    page.click('#submit-btn')
+    expect(page.get_by_text('Hello, Ravi')).to_be_visible()
+    expect(page.locator('.exam-card')).to_have_count(1)
+    expect(page.locator('.exam-card')).to_contain_text('UPSC Prelims Mock 01')
+    shot(page, '09-dashboard')
+
+    step('Ravi cannot open the PGT test by URL')
+    page.goto(BASE + f'#/exam/{omr_id}')
+    expect(page.get_by_text('Test not available')).to_be_visible()
+    page.goto(BASE + '#/dashboard')
+
+    step('Ravi starts the CBT test')
+    page.click('text=Start test')
+    expect(page.locator('#start-btn')).to_be_disabled()
+    page.check('#agree')
+    page.click('#start-btn')
+    expect(page.locator('#qtext')).to_contain_text('President can promulgate')
+    page.click('[data-opt="c"]')             # Q1 correct
+    page.click('#next')
+    page.click('[data-opt="a"]')             # Q2 wrong (b)
+    page.click('#mark-next')                 # mark Q2, go Q3
+    page.keyboard.press('b')                 # Q3 correct via keyboard
+    page.click('#next')                      # Q4 visited, unanswered
+    expect(page.locator('#qn')).to_have_text('Question 4 of 4')
+    expect(page.locator('#save-state')).to_contain_text('All answers saved', timeout=6000)
+    shot(page, '10-runner-cbt')
+
+    step('Reload mid-test → answers restored')
+    page.reload()
+    expect(page.locator('#qtext')).to_be_visible()
+    expect(page.locator('.pal[data-q="0"]')).to_have_class('pal s-answered')
+    expect(page.locator('.pal[data-q="1"]')).to_contain_text('2')
+    cls1 = page.get_attribute('.pal[data-q="1"]', 'class')
+    assert 's-answered-marked' in cls1, cls1
+    cls3 = page.get_attribute('.pal[data-q="3"]', 'class')
+    assert 's-skipped' in cls3, cls3
+
+    step('Tab switch is counted')
+    page.evaluate("Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>'hidden'}); document.dispatchEvent(new Event('visibilitychange'))")
+    page.evaluate("Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>'visible'}); document.dispatchEvent(new Event('visibilitychange'))")
+    expect(page.locator('.toast')).to_contain_text('You left the test window')
+
+    step('Mobile layout of the runner')
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.wait_for_timeout(300)
+    shot(page, '11-runner-mobile')
+    page.click('.mobile-switch [data-pane="side"]')
+    shot(page, '12-runner-mobile-palette')
+    page.click('.pal[data-q="0"]')
+    expect(page.locator('#qn')).to_have_text('Question 1 of 4')
+    page.set_viewport_size({'width': 1366, 'height': 860})
+
+    step('Ravi submits')
+    page.click('#submit-top')
+    expect(page.locator('.modal')).to_contain_text('answered 3 of 4')
+    page.locator('.modal').get_by_role('button', name='Submit now').click()
+    expect(page.get_by_text('Test submitted')).to_be_visible()
+    shot(page, '13-submitted')
+    page.goto(BASE + f'#/exam/{cbt_id}')
+    expect(page.get_by_text('Test submitted')).to_be_visible()   # cannot re-enter
+    sign_out(page)
+
+    step('Priya writes the OMR test')
+    google_login(page, 'priya@example.com', 'Priya Singh')
+    expect(page.locator('.exam-card')).to_have_count(1)
+    expect(page.locator('.exam-card')).to_contain_text('PGT Hindi Mock')
+    page.click('text=Start test')
+    page.check('#agree')
+    page.click('#start-btn')
+    expect(page.locator('#omr .omr-row')).to_have_count(10)
+    expect(page.locator('#paper-pane canvas').first).to_be_visible(timeout=15000)
+    for q, k in [(0, 'a'), (1, 'b'), (2, 'a'), (3, 'd'), (4, 'a')]:   # 4 correct, 1 wrong (q3)
+        page.click(f'#omr [data-q="{q}"][data-k="{k}"]')
+    page.click('#omr [data-flag="6"]')
+    page.wait_for_timeout(1800)
+    shot(page, '14-runner-omr')
+    page.click('#submit-side')
+    page.locator('.modal').get_by_role('button', name='Submit now').click()
+    expect(page.get_by_text('Test submitted')).to_be_visible()
+    sign_out(page)
+
+    step('Admin checks scores and publishes both results')
+    google_login(page, *ADMIN)
+    page.goto(BASE + f'#/admin/exams/{cbt_id}')
+    row = page.locator('tr', has_text='Ravi Kumar')
+    expect(row).to_contain_text('Submitted')
+    # Q1 ✓, Q2 ✗, Q3 ✓, Q4 blank → 2*2 − 0.66 = 3.34
+    expect(row).to_contain_text('3.34')
+    shot(page, '15-monitor-scores')
+    page.click('[data-act="publish-result"]')
+    page.locator('.modal').get_by_role('button', name='Publish').click()
+    expect(page.get_by_text('Result is published.')).to_be_visible()
+    page.goto(BASE + f'#/admin/exams/{omr_id}')
+    expect(page.locator('tr', has_text='Priya Singh')).to_contain_text('4')
+    page.click('[data-act="publish-result"]')
+    page.locator('.modal').get_by_role('button', name='Publish').click()
+    expect(page.get_by_text('Result is published.')).to_be_visible()
+
+    step('Admin schedules a future test for Ravi (lobby / auto-submit check)')
+    page.goto(BASE + '#/admin/exams/new')
+    page.fill('#title', 'Quick Check')
+    page.fill('#q-raw', 'Q1. 2+2?\n(a) 3 (b) 4 (c) 5 (d) 6\nAnswer: b\n\nQ2. 3+3?\n(a) 6 (b) 7 (c) 8 (d) 9\nAnswer: a')
+    page.fill('#start', local_dt(60))
+    page.fill('#dur', '10')
+    page.click('.chip[data-pg="UPSC"]')
+    page.click('#p-all')
+    page.click('#save-pub')
+    expect(page.locator('h1', has_text='Quick Check')).to_be_visible()
+    quick_id = page.url.split('/admin/exams/')[1]
+    page.click('[data-act="extend"][data-min="5"]')
+    expect(page.locator('.stat .hint').first).to_contain_text('15m')
+
+    step('Tests list')
+    page.goto(BASE + '#/admin/exams')
+    expect(page.locator('tbody tr')).to_have_count(4)
+    shot(page, '16-tests-list')
+    sign_out(page)
+
+    step('Ravi sees result with rank and review')
+    page.fill('#f-email', 'ravi@example.com')
+    page.fill('#f-pass', 'secret123')
+    page.click('#submit-btn')
+    page.click('.tabs >> text=Completed')
+    page.click('text=View result')
+    expect(page.locator('.score-hero')).to_contain_text('3.34')
+    expect(page.locator('.score-hero')).to_contain_text('Rank 1 of 1')
+    expect(page.locator('.review-item')).to_have_count(4)
+    page.click('[data-f="wrong"]')
+    expect(page.locator('.review-item')).to_have_count(1)
+    page.click('[data-f="all"]')
+    shot(page, '17-result')
+    page.evaluate('window.scrollTo(0, 900)')
+    shot(page, '18-result-review')
+    sign_out(page)
+
+    step('Ravi: waiting room → opens automatically → admin ends test → auto-submit')
+    page.fill('#f-email', 'ravi@example.com')
+    page.fill('#f-pass', 'secret123')
+    page.click('#submit-btn')
+    expect(page.get_by_text('Hello, Ravi')).to_be_visible()
+    expect(page.locator('.exam-card', has_text='Quick Check')).to_contain_text('Opens in')
+    page.goto(BASE + f'#/exam/{quick_id}')
+    expect(page.locator('#cd-m')).to_be_visible()
+    shot(page, '20-lobby')
+    page.evaluate("(id) => window.__fake.setExamTimes(id, Date.now() - 1000, Date.now() + 15*60000)", quick_id)
+    expect(page.locator('#start-btn')).to_be_visible(timeout=6000)
+    page.check('#agree')
+    page.click('#start-btn')
+    page.click('[data-opt="b"]')
+    expect(page.locator('#save-state')).to_contain_text('All answers saved', timeout=6000)
+    page.evaluate("(id) => window.__fake.setExamTimes(id, Date.now() - 60000, Date.now() + 2500)", quick_id)
+    expect(page.locator('.toast', has_text='changed the end time')).to_be_visible()
+    expect(page.locator('h1', has_text='Test submitted')).to_be_visible(timeout=10000)
+    att = page.evaluate("(id) => JSON.stringify(window.__fake.dump()[`exams/${id}/attempts/u_ravi_example_com`])", quick_id)
+    assert '"status":"submitted"' in att and '"autoSubmitted":true' in att and '"0":"b"' in att, att
+    sign_out(page)
+
+    step('Priya result (OMR)')
+    google_login(page, 'priya@example.com', 'Priya Singh')
+    page.goto(BASE + f'#/result/{omr_id}')
+    expect(page.locator('.score-hero')).to_contain_text('4')
+    shot(page, '19-result-omr')
+    sign_out(page)
+
+    step('Blocked Mohan sees access removed')
+    google_login(page, 'mohan@example.com', 'Mohan Lal')
+    expect(page.locator('h1', has_text='Access removed')).to_be_visible()
+
+    browser.close()
+
+
+with sync_playwright() as pw:
+    try:
+        run(pw)
+    except Exception:
+        pg = globals().get('PAGE')
+        if pg:
+            print('FAILED AT', pg.url)
+            pg.screenshot(path=os.path.join(args.shots, 'zz-failure.png'))
+        raise
+srv.shutdown()
+real = [e for e in errors if 'favicon' not in e and 'fonts.gstatic' not in e and 'ERR_FAILED' not in e]
+if real:
+    print('\nBrowser errors:')
+    for e in real:
+        print('  ', e)
+    sys.exit(1)
+print('\nALL STEPS PASSED')

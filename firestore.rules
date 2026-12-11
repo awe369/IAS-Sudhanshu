@@ -1,0 +1,171 @@
+rules_version = '2';
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  IAS Sudhanshu Patel — Exam Portal · Firestore security rules
+//
+//  These rules are the real security of the portal. The website only hides
+//  buttons; these rules decide what every account can actually read or write.
+//
+//  Paste this whole file in: Firebase console → Firestore Database → Rules →
+//  Publish.  (Or `firebase deploy --only firestore:rules` from this folder.)
+//
+//  If you change the admin e-mail, change it here AND in js/config.js.
+// ─────────────────────────────────────────────────────────────────────────────
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── helpers ──────────────────────────────────────────────────────────────
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && request.auth.token.email in ['hc80520@gmail.com']
+        && request.auth.token.email_verified == true;
+    }
+
+    function userPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function isApproved() {
+      return signedIn() && exists(userPath()) && get(userPath()).data.status == 'approved';
+    }
+
+    function examDoc(examId) {
+      return get(/databases/$(database)/documents/exams/$(examId)).data;
+    }
+
+    // A student "can see" an exam only when it is published to them
+    // (visibleTo is filled by the admin on publish and emptied on unpublish).
+    function canSee(e) {
+      return isApproved() && request.auth.uid in e.visibleTo;
+    }
+
+    function hasAttempt(examId) {
+      return exists(/databases/$(database)/documents/exams/$(examId)/attempts/$(request.auth.uid));
+    }
+
+    // Answers may arrive up to 2 minutes late (slow network). Keep in sync
+    // with SUBMIT_GRACE_MS in js/config.js.
+    function grace() {
+      return duration.value(2, 'm');
+    }
+
+    // ── users ────────────────────────────────────────────────────────────────
+    match /users/{uid} {
+      allow get: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow list: if isAdmin();
+
+      // A new account can only register itself, and only as "pending".
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(
+             ['uid', 'name', 'email', 'photoURL', 'status', 'group', 'createdAt', 'lastSeenAt', 'provider'])
+        && request.resource.data.uid == uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80
+        && request.resource.data.group == ''
+        && request.resource.data.createdAt == request.time
+        && (request.resource.data.status == 'pending'
+            || (isAdmin() && request.resource.data.status == 'approved'));
+
+      // Users may change only their display name / photo / heartbeat.
+      // Status and group can be changed by the admin alone.
+      allow update: if isAdmin() || (
+        signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'photoURL', 'lastSeenAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80
+        && (!('lastSeenAt' in request.resource.data.diff(resource.data).affectedKeys())
+            || request.resource.data.lastSeenAt == request.time)
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // ── exams ────────────────────────────────────────────────────────────────
+    match /exams/{examId} {
+      allow get: if isAdmin() || canSee(resource.data);
+      allow list: if isAdmin() || (isApproved() && request.auth.uid in resource.data.visibleTo);
+      allow write: if isAdmin();
+
+      // Question paper. A student can open it only after the test has started
+      // AND after they have started their own attempt (so nobody can read the
+      // paper first and start the clock later).
+      match /content/{docId} {
+        allow read: if isAdmin() || (
+          canSee(examDoc(examId))
+          && request.time >= examDoc(examId).startAt
+          && hasAttempt(examId)
+        );
+        allow write: if isAdmin();
+      }
+
+      // Answer key — admin only, always.
+      match /private/{docId} {
+        allow read, write: if isAdmin();
+      }
+
+      // Solutions + leaderboard — visible only after the admin publishes results.
+      match /review/{docId} {
+        allow read: if isAdmin() || (
+          canSee(examDoc(examId)) && examDoc(examId).resultsPublished == true
+        );
+        allow write: if isAdmin();
+      }
+
+      // One attempt per student per exam; the document id is the student's uid.
+      match /attempts/{uid} {
+        allow get: if isAdmin() || (signedIn() && request.auth.uid == uid);
+        allow list: if isAdmin();
+
+        allow create: if signedIn()
+          && request.auth.uid == uid
+          && canSee(examDoc(examId))
+          && request.time >= examDoc(examId).startAt
+          && request.time < examDoc(examId).endAt
+          && request.resource.data.keys().hasOnly(
+               ['uid', 'name', 'answers', 'marked', 'visited', 'status', 'startedAt', 'updatedAt', 'tabSwitches'])
+          && request.resource.data.uid == uid
+          && request.resource.data.status == 'in_progress'
+          && request.resource.data.startedAt == request.time
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.answers is map
+          && request.resource.data.tabSwitches == 0;
+
+        // Saving answers / submitting: only while the attempt is open and the
+        // student's personal deadline (+ grace) has not passed.
+        allow update: if isAdmin() || (
+          signedIn()
+          && request.auth.uid == uid
+          && canSee(examDoc(examId))
+          && resource.data.status == 'in_progress'
+          && request.time < examDoc(examId).endAt + grace()
+          && request.time < resource.data.startedAt + duration.value(examDoc(examId).durationMin, 'm') + grace()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+               ['answers', 'marked', 'visited', 'status', 'updatedAt', 'submittedAt', 'tabSwitches', 'autoSubmitted'])
+          && request.resource.data.status in ['in_progress', 'submitted']
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.answers is map
+          && request.resource.data.answers.size() <= 500
+          && request.resource.data.tabSwitches is int
+          && request.resource.data.tabSwitches >= resource.data.tabSwitches
+        );
+
+        allow delete: if isAdmin();
+      }
+    }
+
+    // Everything else (including the old v1 portal data) is closed.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
