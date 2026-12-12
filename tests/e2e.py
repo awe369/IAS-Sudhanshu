@@ -189,7 +189,7 @@ Q4. Fundamental Duties were added by which amendment?
     page.dispatch_event('#omr-count', 'change')
     page.set_input_files('#pdf-file', args.pdf)
     expect(page.locator('#src-box')).to_contain_text('Will upload on save')
-    page.fill('#omr-key-text', 'abcdabcdab')
+    page.fill('#omr-key-text', '```json\n{"1":"a","2":"b","3":"c","4":"d","5":"a","6":"b","7":"c","8":"d","9":"a","10":"b"}\n```')
     page.click('#omr-fill')
     expect(page.locator('#omr-key-count')).to_have_text('10 of 10 answers set.')
     page.fill('#start', local_dt(-1))

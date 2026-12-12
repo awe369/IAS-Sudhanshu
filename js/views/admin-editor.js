@@ -7,7 +7,7 @@ import {
 } from '../db.js';
 import {
   parseQuestions, parseAnswerKey, serializeQuestions, driveFileId, parseJsonQuestions, rowsToItems,
-  checkItems, csvTemplate, AI_PROMPT, hasHindi,
+  checkItems, csvTemplate, AI_PROMPT, AI_KEY_PROMPT, parseAnswerKeyAny, hasHindi,
 } from '../parser.js';
 import { readSpreadsheet } from '../spreadsheet.js';
 import { langAvail, richText } from '../lang.js';
@@ -227,15 +227,17 @@ export async function renderExamEditor(root, params, ctx) {
     } else {
       setHTML(sec, html`
         <h3>3. Question paper & answer key</h3>
-        <p class="lead">Upload the PDF and set the correct answer for each question.</p>
+        <p class="lead">Upload the PDF, then fill the answer key in one go from an AI-made JSON (or type it).</p>
         <div class="field" style="max-width:260px"><label for="omr-count">Number of questions *</label><input class="input" type="number" id="omr-count" min="1" max="${MAX_QUESTIONS}" value="${f.count}"></div>
         <div class="mt-3">
           <div class="seg"><button type="button" data-src="upload" class="${f.paperSource === 'upload' ? 'active' : ''}">Upload PDF</button><button type="button" data-src="drive" class="${f.paperSource === 'drive' ? 'active' : ''}">Google Drive link</button></div>
         </div>
         <div class="mt-3" id="src-box"></div>
         <div class="section-title mt-4">Answer key</div>
-        <div class="row"><input class="input mono grow" id="omr-key-text" placeholder="Paste key: 1-b 2-c 3-a …  or  bcadbac…"><button class="btn secondary" type="button" id="omr-fill">Fill</button></div>
-        <p class="help small muted mt-1">Or click the bubbles. Leave a question empty to drop it (it will not be counted).</p>
+        <div class="alert info"><div><strong>No need to tick answers by hand.</strong> Give the answer key (PDF, photo or text) to an AI with the button below, then paste the JSON it returns. Plain text like <code>1-b 2-c 3-a</code> or <code>bcadbac…</code> also works.</div></div>
+        <textarea class="textarea code mt-2" id="omr-key-text" rows="4" spellcheck="false" placeholder='{"1":"b","2":"d","3":"a", …}   or   1-b 2-c 3-a …   or   bcadbac…'></textarea>
+        <div class="row mt-2"><button class="btn primary" type="button" id="omr-fill">Fill answers</button><button class="btn secondary" type="button" id="omr-copy-prompt">📋 Copy AI prompt for answer key</button><button class="btn ghost" type="button" id="omr-clear">Clear all</button></div>
+        <p class="help small muted mt-1">You can also click the bubbles below to fix any single answer. Leave a question empty to drop it (it will not be counted).</p>
         <div class="key-grid mt-2" id="omr-key"></div>
         <p class="small muted mt-1" id="omr-key-count"></p>`);
       const countEl = $('#omr-count', sec);
@@ -250,9 +252,29 @@ export async function renderExamEditor(root, params, ctx) {
         b.onclick = () => { f.paperSource = b.dataset.src; dirty = true; $$('[data-src]', sec).forEach((x) => x.classList.toggle('active', x === b)); drawSource(); };
       });
       $('#omr-fill', sec).onclick = () => {
-        const r = parseAnswerKey($('#omr-key-text', sec).value, f.count);
-        if (r.error) toast(r.error, 'warn', 6000);
-        if (r.filled) { f.omrKey = r.key; dirty = true; drawKeyGrid(); toast(`${r.filled} answers filled.`, 'success'); }
+        const r = parseAnswerKeyAny($('#omr-key-text', sec).value, f.count);
+        if (r.error) { toast(r.error, 'warn', 7000); if (!r.filled) return; }
+        if (r.key.length > f.count) {
+          if (r.key.length > MAX_QUESTIONS) { toast(`The key has ${r.key.length} questions; the limit is ${MAX_QUESTIONS}.`, 'warn', 6000); return; }
+          f.count = r.key.length; countEl.value = f.count;
+          toast(`Number of questions set to ${f.count} to match the key.`, 'info', 5000);
+        }
+        (r.warnings || []).forEach((w) => toast(w, 'warn', 8000));
+        if (r.filled) {
+          f.omrKey = Array.from({ length: f.count }, (_, i) => r.key[i] || null);
+          dirty = true; drawKeyGrid();
+          const missing = f.count - r.filled;
+          toast(`${r.filled} answers filled${missing ? ` — ${missing} still empty (check the grid)` : ''}.`, missing ? 'warn' : 'success', 6000);
+        }
+      };
+      $('#omr-clear', sec).onclick = async () => {
+        if (!(await confirmDialog('All answers in the key will be cleared.', { title: 'Clear the answer key?', okLabel: 'Clear', danger: true }))) return;
+        f.omrKey = new Array(f.count).fill(null); dirty = true; drawKeyGrid();
+      };
+      $('#omr-copy-prompt', sec).onclick = async () => {
+        try { await navigator.clipboard.writeText(AI_KEY_PROMPT); toast('Prompt copied. Paste it in the AI together with your answer key.', 'success', 5000); } catch {
+          modal({ title: 'Copy this prompt', body: html`<textarea class="textarea code" rows="14" readonly>${AI_KEY_PROMPT}</textarea>`, actions: [{ label: 'Close', value: true, variant: 'primary' }], size: 'wide' });
+        }
       };
       drawSource();
       drawKeyGrid();

@@ -491,3 +491,65 @@ export function driveFileId(url) {
 }
 export const drivePreviewUrl = (id) => `https://drive.google.com/file/d/${encodeURIComponent(id)}/preview`;
 
+
+
+/**
+ * Answer key from anything an AI (or a person) might give: JSON in several shapes, or the plain
+ * "1-b 2-c" / "bcad…" text. Returns { key, filled, error, warnings, maxQ }.
+ *  JSON shapes: {"1":"b","2":"c"} · ["b","c",null] · [{"q":1,"answer":"b"}] · {"answers":…}
+ *  A dropped / bonus / unreadable answer becomes null (the question is then not counted).
+ */
+export function parseAnswerKeyAny(text, count) {
+  const src = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+  if (!/^[[{]/.test(src)) return { ...parseAnswerKey(src, count), warnings: [], maxQ: count };
+  let data;
+  try { data = JSON.parse(src); } catch (e) {
+    return { key: new Array(count).fill(null), filled: 0, error: `That is not valid JSON (${e.message}). Ask the AI to give only the JSON again.`, warnings: [], maxQ: count };
+  }
+  if (data && !Array.isArray(data) && typeof data === 'object') {
+    const inner = data.answers ?? data.key ?? data.answer_key ?? data.data;
+    if (inner != null) data = inner;
+  }
+  const entries = []; // [questionNumber, rawAnswer]
+  if (Array.isArray(data)) {
+    data.forEach((v, i) => {
+      if (v && typeof v === 'object') {
+        const q = Number(v.q ?? v.no ?? v.number ?? v.qno ?? v.question ?? v.question_no ?? v.question_number ?? v.id);
+        const a = v.answer ?? v.ans ?? v.key ?? v.correct ?? v.option;
+        if (Number.isFinite(q)) entries.push([q, a]);
+      } else entries.push([i + 1, v]);
+    });
+  } else if (data && typeof data === 'object') {
+    for (const [k, v] of Object.entries(data)) {
+      const q = Number(String(k).replace(/\D/g, ''));
+      if (Number.isFinite(q) && q > 0) entries.push([q, v]);
+    }
+  }
+  if (!entries.length) return { key: new Array(count).fill(null), filled: 0, error: 'No answers found in that JSON.', warnings: [], maxQ: count };
+  const maxQ = Math.max(...entries.map(([q]) => q));
+  const size = Math.max(count, maxQ);
+  const key = new Array(size).fill(null);
+  const warnings = []; const unreadable = [];
+  for (const [q, a] of entries) {
+    if (q < 1) continue;
+    const n = normalizeAnswer(a);
+    if (n) key[q - 1] = n;
+    else if (a != null && String(a).trim() !== '' && !/^(x|-|\*|\?|dropped|drop|none|null)$/i.test(String(a).trim())) unreadable.push(q);
+  }
+  if (unreadable.length) warnings.push(`Not counted (not a/b/c/d — bonus or unclear): question ${unreadable.slice(0, 12).join(', ')}${unreadable.length > 12 ? '…' : ''}.`);
+  return { key, filled: key.filter(Boolean).length, error: null, warnings, maxQ };
+}
+
+export const AI_KEY_PROMPT = `Read the answer key I am giving you (a PDF, a photo, or pasted text) and convert it into JSON for an exam portal. Output ONLY one valid JSON object. No explanation, no markdown fences, no text before or after.
+
+Shape: the keys are question numbers as strings, the values are the correct option as one lowercase letter:
+{"1":"b","2":"d","3":"a","4":"c"}
+
+RULES
+- Options must be "a", "b", "c" or "d". If the key uses 1/2/3/4, A/B/C/D or क/ख/ग/घ, convert: 1=a, 2=b, 3=c, 4=d.
+- Include every question number that appears in the key, in order. Do not skip any.
+- If a question is marked bonus, dropped, cancelled or has no clear answer, write null for it (example: "57": null).
+- If the key lists the same question twice (for example a revised key), use the final / corrected answer.
+- If the key has several sets (A, B, C, D), use ONLY the set I name: {SET NAME}. If I did not name one, use the first set and say nothing else.
+- Never guess or solve questions yourself. Copy only what is printed in the key.
+- Long key? Do all of it in one JSON. Double-check that the count of entries equals the number of questions.`;
