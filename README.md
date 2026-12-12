@@ -1,4 +1,4 @@
-# IAS Sudhanshu Patel · Exam Portal
+# Pariksha Hall · Online mock tests
 
 A private online test portal: students sign up, the admin approves them, and each test is shown only to the students it is assigned to.
 
