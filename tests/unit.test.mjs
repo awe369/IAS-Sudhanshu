@@ -314,3 +314,22 @@ test('23 sectionBreakdown + mergeSections: weakest first, dropped ignored', () =
   assert.equal(m[0].accuracy, 25);
   assert.equal(m[1].accuracy, 100);
 });
+
+import { parseAnswerKeyAny, AI_KEY_PROMPT } from '../js/parser.js';
+test('24 parseAnswerKeyAny: JSON map, array, objects, fences, bonus, plain text fallback', () => {
+  let r = parseAnswerKeyAny('```json\n{"1":"b","2":"D","3":"ग","5":null,"6":"bonus"}\n```', 4);
+  assert.equal(r.error, null);
+  assert.deepEqual(r.key.slice(0, 3), ['b', 'd', 'c']);
+  assert.equal(r.key.length, 6);            // grows to the highest question number
+  assert.equal(r.key[4], null);
+  assert.ok(r.warnings[0].includes('6'));    // bonus flagged
+  r = parseAnswerKeyAny('["a","b",null,"d"]', 4);
+  assert.deepEqual(r.key, ['a', 'b', null, 'd']);
+  r = parseAnswerKeyAny('{"answers":[{"q":2,"answer":"c"},{"no":1,"ans":"1"}]}', 2);
+  assert.deepEqual(r.key, ['a', 'c']);
+  r = parseAnswerKeyAny('1-b 2-c 3-a', 3);       // old text format still works
+  assert.deepEqual(r.key, ['b', 'c', 'a']);
+  r = parseAnswerKeyAny('{"1": "b",', 3);
+  assert.ok(r.error && r.filled === 0);
+  assert.ok(AI_KEY_PROMPT.includes('null'));
+});
