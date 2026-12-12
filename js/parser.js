@@ -372,6 +372,22 @@ export function parseJsonQuestions(text) {
   return { items, warnings: checkItems(items), error: items.length ? null : 'No questions found in the JSON.' };
 }
 
+/** Current questions as the same JSON shape the importer reads (so it can be edited and re-imported). */
+export function itemsToJson(items) {
+  const out = (items || []).map((q) => {
+    const o = {};
+    if (q.section) o.section = q.section;
+    const bi = q.textHi && (q.textHi !== q.text || (q.optionsHi || []).some((x, i) => x !== (q.options || [])[i]));
+    const hiOnly = q.textHi && q.textHi === q.text && !bi;
+    o.question = bi ? { en: q.text || '', hi: q.textHi } : hiOnly ? { hi: q.textHi } : q.text || '';
+    o.options = bi ? { en: (q.options || []).slice(0, 4), hi: (q.optionsHi || []).slice(0, 4) } : hiOnly ? { hi: (q.optionsHi || []).slice(0, 4) } : (q.options || []).slice(0, 4);
+    o.answer = q.answer || '';
+    if (q.explanation || q.explanationHi) o.explanation = q.explanationHi ? { en: q.explanation || '', hi: q.explanationHi } : q.explanation;
+    return o;
+  });
+  return JSON.stringify(out, null, 2);
+}
+
 // ── helpers for the admin screen ─────────────────────────────────────────────
 const csvCell = (v) => (/[",\n\r]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
 export const CSV_COLUMNS = ['section', 'question_en', 'a_en', 'b_en', 'c_en', 'd_en', 'question_hi', 'a_hi', 'b_hi', 'c_hi', 'd_hi', 'answer', 'explanation_en', 'explanation_hi'];

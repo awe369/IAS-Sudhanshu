@@ -18,7 +18,7 @@ export const firebaseConfig = {
 export const APP = {
   name: 'Pariksha Hall',
   tagline: 'Online mock tests',
-  version: '2.4.1',
+  version: '2.5.0',
 };
 
 // Late answers accepted by the server after a deadline. Keep equal to grace() in firestore.rules.

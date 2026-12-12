@@ -6,7 +6,7 @@ End-to-end run of the portal in a real Chromium against tests/fake-firebase.js.
 Serves the repo on localhost, swaps js/firebase.js for the fake, and walks:
 sign-up → approval → create CBT + OMR tests → students write them → publish → results.
 """
-import argparse, datetime, functools, http.server, os, sys, threading, time
+import argparse, datetime, functools, http.server, os, re, sys, threading, time
 from playwright.sync_api import sync_playwright, expect
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -158,6 +158,27 @@ Q4. Fundamental Duties were added by which amendment?
     page.click('#parse-btn')
     expect(page.locator('#q-preview')).to_contain_text('questions found')
     expect(page.locator('#q-preview')).to_contain_text('All have answers')
+    step('Editor v2: add via JSON, edit, delete, undo')
+    n0 = page.locator('#q-preview .item').count()
+    page.click('[data-src-tab="json"]')
+    page.click('[data-imode="add"]')
+    page.fill('#json-raw', '[{"question":{"en":"Extra JSON question?"},"options":["p","q","r","s"],"answer":"c"}]')
+    page.click('#import-json')
+    expect(page.locator('#q-preview .item')).to_have_count(n0 + 1)
+    page.locator('#q-preview .item').last.locator('[data-qa="edit"]').click()
+    page.fill('[data-e="qEn"]', 'Edited by hand?')
+    page.locator('.modal').get_by_role('button', name='Save question').click()
+    expect(page.locator('#q-preview .item').last).to_contain_text('Edited by hand?')
+    shot(page, '04b-editor-v2')
+    page.locator('#q-preview .item').last.locator('[data-qa="del"]').click()
+    expect(page.locator('#q-preview .item')).to_have_count(n0)
+    page.click('#undo-q')
+    expect(page.locator('#q-preview .item')).to_have_count(n0 + 1)
+    page.locator('#q-preview .item').last.locator('[data-qa="del"]').click()
+    expect(page.locator('#q-preview .item')).to_have_count(n0)
+    page.click('#json-load')
+    expect(page.locator('#json-raw')).to_have_value(re.compile('"question"'))
+    page.click('[data-src-tab="paste"]')
     page.fill('#start', local_dt(-1))
     page.fill('#dur', '30')
     page.click('[data-preset="upsc-gs"]')

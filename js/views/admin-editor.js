@@ -7,7 +7,7 @@ import {
 } from '../db.js';
 import {
   parseQuestions, parseAnswerKey, serializeQuestions, driveFileId, parseJsonQuestions, rowsToItems,
-  checkItems, csvTemplate, AI_PROMPT, AI_KEY_PROMPT, parseAnswerKeyAny, hasHindi,
+  checkItems, csvTemplate, AI_PROMPT, AI_KEY_PROMPT, parseAnswerKeyAny, hasHindi, itemsToJson, makeItem,
 } from '../parser.js';
 import { readSpreadsheet } from '../spreadsheet.js';
 import { langAvail, richText } from '../lang.js';
@@ -69,6 +69,8 @@ export async function renderExamEditor(root, params, ctx) {
     pvLang: 'en',
     jsonRaw: '',
     append: false,
+    insertAfter: null,   // null = at the end
+    undo: null,          // { items, label } snapshot for the Undo button
     count: 100,
     paperSource: 'upload',
     driveUrl: '',
@@ -349,8 +351,8 @@ export async function renderExamEditor(root, params, ctx) {
         </div></div>
         <div class="row mt-2">
           <button class="btn secondary" type="button" id="dl-template">⬇ Download template (CSV)</button>
-          <label class="check"><input type="checkbox" id="append" ${f.append ? 'checked' : ''}> Add to existing questions (instead of replacing)</label>
         </div>
+        ${modeBar()}
         <label class="dropzone mt-2" id="qdz">
           <input type="file" accept=".csv,.xlsx,.xls,text/csv" id="q-file" class="sr-only">
           <div style="font-size:28px">📊</div>
@@ -365,7 +367,7 @@ export async function renderExamEditor(root, params, ctx) {
             For statement-type questions, press Alt+Enter inside the cell for a new line.</p>
           </div></details>`);
       $('#dl-template', pane).onclick = () => downloadText('question-template.csv', csvTemplate());
-      $('#append', pane).onchange = (e) => { f.append = e.target.checked; };
+      bindModeBar(pane);
       const input = $('#q-file', pane);
       const dz = $('#qdz', pane);
       input.onchange = () => { importFile(input.files[0]); input.value = ''; };
@@ -403,16 +405,25 @@ export async function renderExamEditor(root, params, ctx) {
         </div></div>
         <div class="row mt-2">
           <button class="btn secondary" type="button" id="copy-prompt">📋 Copy AI prompt</button>
-          <label class="check"><input type="checkbox" id="append-j" ${f.append ? 'checked' : ''}> Add to existing questions</label>
+          <button class="btn secondary" type="button" id="json-export" ${f.items.length ? '' : 'disabled'}>⬇ Download current as JSON</button>
+          <button class="btn ghost" type="button" id="json-load" ${f.items.length ? '' : 'disabled'}>✎ Load current into box to edit</button>
         </div>
+        ${modeBar()}
         <textarea class="textarea code mt-2" id="json-raw" spellcheck="false" placeholder='[ { "question": { "en": "…", "hi": "…" }, "options": { "en": ["…","…","…","…"], "hi": [ … ] }, "answer": "a" }, … ]'>${f.jsonRaw}</textarea>
-        <div class="row mt-2"><button class="btn primary" type="button" id="import-json">Import JSON</button></div>`);
+        <div class="row mt-2"><button class="btn primary" type="button" id="import-json">${f.append ? 'Add these questions' : 'Replace with this JSON'}</button><button class="btn ghost" type="button" id="json-clear">Clear box</button></div>`);
+      bindModeBar(pane);
+      $('#json-export', pane).onclick = () => downloadText('questions.json', itemsToJson(f.items));
+      $('#json-load', pane).onclick = () => {
+        f.jsonRaw = itemsToJson(f.items); f.append = false; f.insertAfter = null;
+        drawSrcPane();
+        toast('Current questions loaded. Edit the JSON, then press “Replace with this JSON”.', 'success', 5000);
+      };
+      $('#json-clear', pane).onclick = () => { f.jsonRaw = ''; $('#json-raw', pane).value = ''; };
       $('#copy-prompt', pane).onclick = async () => {
         try { await navigator.clipboard.writeText(AI_PROMPT); toast('Prompt copied.', 'success'); } catch {
           modal({ title: 'Copy this prompt', body: html`<textarea class="textarea code" rows="14" readonly>${AI_PROMPT}</textarea>`, actions: [{ label: 'Close', value: true, variant: 'primary' }], size: 'wide' });
         }
       };
-      $('#append-j', pane).onchange = (e) => { f.append = e.target.checked; };
       $('#json-raw', pane).oninput = (e) => { f.jsonRaw = e.target.value; };
       $('#import-json', pane).onclick = () => applyImport(parseJsonQuestions($('#json-raw', pane).value), `JSON`);
     }
@@ -433,20 +444,115 @@ export async function renderExamEditor(root, params, ctx) {
     }
   }
 
-  function applyImport(r, label) {
-    const errBox = $('#q-preview', root);
-    if (r.error) { setHTML(errBox, html`<div class="alert bad">${r.error}</div>`); return; }
-    const merged = f.append ? [...f.items, ...r.items] : r.items;
-    if (merged.length > MAX_QUESTIONS) { setHTML(errBox, html`<div class="alert bad">Only ${MAX_QUESTIONS} questions are allowed in one test (this would make ${merged.length}).</div>`); return; }
-    f.items = merged;
-    f.extraWarnings = r.warnings.filter((w) => !/^Q\d+:/.test(w));
-    f.raw = serializeQuestions(f.items);
+  function modeBar() {
+    const n = f.items.length;
+    return html`<div class="mode-bar mt-2">
+      <div class="seg" role="tablist" aria-label="Import mode">
+        <button type="button" data-imode="replace" class="${f.append ? '' : 'active'}">Replace all questions</button>
+        <button type="button" data-imode="add" class="${f.append ? 'active' : ''}">Add to existing</button>
+      </div>
+      ${f.append ? html`<label class="small muted-strong" style="display:inline-flex;gap:8px;align-items:center">Insert after question
+        <input class="input" id="ins-after" type="number" min="0" max="${n}" placeholder="end" style="width:84px;height:34px" value="${f.insertAfter ?? ''}"></label>` : ''}
+      <span class="small muted">${n ? `Now: ${plural(n, 'question')} in this test${f.append ? ' — new ones are added, nothing is removed.' : ' — they will be replaced.'}` : 'No questions yet.'}</span>
+    </div>`;
+  }
+  function bindModeBar(pane) {
+    $$('[data-imode]', pane).forEach((b) => {
+      b.onclick = () => { f.append = b.dataset.imode === 'add'; drawSrcPane(); };
+    });
+    const ins = $('#ins-after', pane);
+    if (ins) ins.oninput = () => { f.insertAfter = ins.value === '' ? null : Math.max(0, Math.min(f.items.length, Math.floor(Number(ins.value) || 0))); };
+  }
+
+  /** The one place where the question list changes, so Undo, sync and redraw always happen together. */
+  function commit(items, label) {
+    f.undo = { items: f.items, label };
+    f.items = items;
+    f.raw = serializeQuestions(items);
     f.rawParsed = f.raw;
-    f.pvLang = hasHindi(f.items) && !f.items.some((q) => q.text && q.text !== q.textHi) ? 'hi' : 'en';
+    const ta = $('#q-raw', root); if (ta) ta.value = f.raw;
     dirty = true;
     drawPreview();
-    toast(`${plural(r.items.length, 'question')} read from ${label}.`, 'success');
   }
+
+  async function applyImport(r, label) {
+    const errBox = $('#q-preview', root);
+    if (r.error) { setHTML(errBox, html`<div class="alert bad">${r.error}</div>`); return; }
+    const base = f.items;
+    let merged;
+    if (f.append) {
+      const pos = f.insertAfter == null ? base.length : Math.min(f.insertAfter, base.length);
+      merged = [...base.slice(0, pos), ...r.items, ...base.slice(pos)];
+    } else {
+      if (base.length && !(await confirmDialog(`${plural(base.length, 'existing question')} will be replaced by the ${plural(r.items.length, 'new question')}. You can undo this right after.`, { title: 'Replace all questions?', okLabel: 'Replace', danger: true }))) return;
+      merged = r.items;
+    }
+    if (merged.length > MAX_QUESTIONS) { setHTML(errBox, html`<div class="alert bad">Only ${MAX_QUESTIONS} questions are allowed in one test (this would make ${merged.length}).</div>`); return; }
+    f.extraWarnings = r.warnings.filter((w) => !/^Q\d+:/.test(w));
+    f.pvLang = hasHindi(merged) && !merged.some((q) => q.text && q.text !== q.textHi) ? 'hi' : 'en';
+    commit(merged, `import from ${label}`);
+    if (f.srcTab === 'json') { f.jsonRaw = ''; drawSrcPane(); }
+    toast(`${plural(r.items.length, 'question')} ${f.append ? 'added' : 'imported'} from ${label}.`, 'success');
+  }
+
+  /** Add / edit one question in a form. idx = null → new question. */
+  async function editQuestion(idx) {
+    const q = idx == null ? makeItem({}) : f.items[idx];
+    const o = (arr, i) => arr?.[i] || '';
+    const fieldRow = (pre, arr, label) => html`${OPTION_KEYS.map((k, i) => html`<div class="field"><label>${label} ${k.toUpperCase()}</label><input class="input" data-e="${pre}${i}" value="${o(arr, i)}"></div>`)}`;
+    let result = null;
+    await modal({
+      title: idx == null ? 'Add a question' : `Edit question ${idx + 1}`,
+      size: 'wide',
+      body: html`<div class="stack sm">
+        <div class="field"><label>Section / subject (optional)</label><input class="input" data-e="section" value="${q.section}" placeholder="e.g. Polity"></div>
+        <div class="edit-lang"><h4>English</h4>
+          <div class="field"><label>Question</label><textarea class="textarea" rows="3" data-e="qEn">${q.text}</textarea></div>
+          <div class="grid cols-2">${fieldRow('oEn', q.options, 'Option')}</div></div>
+        <div class="edit-lang"><h4>हिन्दी <span class="small muted">(optional)</span></h4>
+          <div class="field"><label>प्रश्न</label><textarea class="textarea" rows="3" data-e="qHi">${q.textHi}</textarea></div>
+          <div class="grid cols-2">${fieldRow('oHi', q.optionsHi, 'विकल्प')}</div></div>
+        <div class="grid cols-2">
+          <div class="field"><label>Correct answer</label><select class="select" data-e="answer"><option value="">— not set —</option>${OPTION_KEYS.map((k) => html`<option value="${k}" ${q.answer === k ? 'selected' : ''}>${k.toUpperCase()}</option>`)}</select></div>
+        </div>
+        <div class="field"><label>Explanation (English, optional)</label><textarea class="textarea" rows="2" data-e="expEn">${q.explanation}</textarea></div>
+        <div class="field"><label>व्याख्या (हिन्दी, optional)</label><textarea class="textarea" rows="2" data-e="expHi">${q.explanationHi}</textarea></div>
+      </div>`,
+      actions: [
+        { label: 'Cancel', value: null },
+        {
+          label: idx == null ? 'Add question' : 'Save question', variant: 'primary', value: true,
+          handler: (wrap) => {
+            const v = (k) => ($(`[data-e="${k}"]`, wrap)?.value || '').trim();
+            const four = (pre) => [0, 1, 2, 3].map((i) => v(`${pre}${i}`));
+            const item = makeItem({ qEn: v('qEn'), oEn: four('oEn'), qHi: v('qHi'), oHi: four('oHi'), answer: v('answer') || null, expEn: v('expEn'), expHi: v('expHi'), section: v('section') });
+            if (!item.text || item.options.filter(Boolean).length < 2) { toast('Write the question and at least two options.', 'warn'); return false; }
+            result = item;
+            return true;
+          },
+        },
+      ],
+    });
+    if (!result) return;
+    const next = f.items.slice();
+    if (idx == null) next.push(result); else next[idx] = result;
+    if (next.length > MAX_QUESTIONS) { toast(`Only ${MAX_QUESTIONS} questions are allowed.`, 'warn'); return; }
+    commit(next, idx == null ? 'add question' : `edit Q${idx + 1}`);
+    if (idx == null) { const box = $('.q-preview', root); if (box) box.scrollTop = box.scrollHeight; }
+  }
+
+  // per-question buttons
+  disposers.push(on(root, 'click', '[data-qa]', async (e, b) => {
+    const i = Number(b.dataset.i);
+    const act = b.dataset.qa;
+    const next = f.items.slice();
+    if (act === 'edit') return editQuestion(i);
+    if (act === 'dup') { next.splice(i + 1, 0, { ...next[i] }); return commit(next, `duplicate Q${i + 1}`); }
+    if (act === 'up' && i > 0) { [next[i - 1], next[i]] = [next[i], next[i - 1]]; return commit(next, 'move question'); }
+    if (act === 'down' && i < next.length - 1) { [next[i + 1], next[i]] = [next[i], next[i + 1]]; return commit(next, 'move question'); }
+    if (act === 'del') { next.splice(i, 1); return commit(next, `delete Q${i + 1}`); }
+    return undefined;
+  }));
 
   function runParse() {
     const raw = $('#q-raw', root)?.value ?? f.raw;
@@ -472,7 +578,14 @@ export async function renderExamEditor(root, params, ctx) {
     const box = $('#q-preview', root);
     if (!box) return;
     const items = f.items;
-    if (!items.length) { setHTML(box, f.srcTab === 'paste' && f.raw.trim() ? html`<div class="alert warn">No questions found. Check the format above.</div>` : ''); return; }
+    if (!items.length) {
+      setHTML(box, html`${f.srcTab === 'paste' && f.raw.trim() ? html`<div class="alert warn">No questions found. Check the format above.</div>` : ''}
+        <div class="row mt-1">${f.undo ? html`<button class="btn secondary sm" type="button" id="undo-q">↩ Undo ${f.undo.label}</button>` : ''}<button class="btn secondary sm" type="button" id="add-q">＋ Add a question by hand</button></div>`);
+      const u0 = $('#undo-q', box);
+      if (u0) u0.onclick = () => { const u = f.undo; f.undo = null; f.items = u.items; f.raw = serializeQuestions(f.items); f.rawParsed = f.raw; dirty = true; drawPreview(); };
+      $('#add-q', box).onclick = () => editQuestion(null);
+      return;
+    }
     const warnings = [...(f.extraWarnings || []), ...checkItems(items)];
     const noAns = items.filter((q) => !q.answer).length;
     const av = langAvail(items);
@@ -490,7 +603,11 @@ export async function renderExamEditor(root, params, ctx) {
       <div class="row between mt-2">
         <strong class="small">Preview</strong>
         ${av.both ? html`<div class="seg">${[['en', 'English'], ['hi', 'हिन्दी']].map(([v, l]) => html`<button type="button" class="${f.pvLang === v ? 'active' : ''}" data-pv="${v}">${l}</button>`)}</div>` : ''}
-        <button class="btn ghost sm" type="button" id="clear-items">Remove all questions</button>
+        <div class="row">
+          ${f.undo ? html`<button class="btn secondary sm" type="button" id="undo-q" title="Undo: ${f.undo.label}">↩ Undo</button>` : ''}
+          <button class="btn secondary sm" type="button" id="add-q">＋ Add a question</button>
+          <button class="btn ghost sm" type="button" id="clear-items">Remove all</button>
+        </div>
       </div>
       <div class="q-preview mt-2">${items.map((q, i) => html`
         <div class="item">
@@ -502,14 +619,22 @@ export async function renderExamEditor(root, params, ctx) {
           </div>
           <div class="opts">${OPTION_KEYS.map((k, oi) => html`<div class="${q.answer === k ? 'ans' : ''}">(${k}) ${pickO(q, oi) || html`<span style="color:var(--bad)">missing</span>`}</div>`)}</div>
           ${(show === 'hi' ? q.explanationHi || q.explanation : q.explanation) ? html`<div class="small muted mt-1 pre">💡 ${show === 'hi' ? q.explanationHi || q.explanation : q.explanation}</div>` : ''}
+          <div class="q-actions">
+            <button type="button" class="btn ghost sm" data-qa="edit" data-i="${i}">✎ Edit</button>
+            <button type="button" class="btn ghost sm" data-qa="dup" data-i="${i}">⧉ Duplicate</button>
+            <button type="button" class="btn ghost sm" data-qa="up" data-i="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>
+            <button type="button" class="btn ghost sm" data-qa="down" data-i="${i}" ${i === items.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
+            <button type="button" class="btn ghost sm danger-text" data-qa="del" data-i="${i}">🗑 Delete</button>
+          </div>
         </div>`)}</div>`);
+    const undo = $('#undo-q', box);
+    if (undo) undo.onclick = () => { const u = f.undo; f.undo = null; f.items = u.items; f.raw = serializeQuestions(f.items); f.rawParsed = f.raw; const ta = $('#q-raw', root); if (ta) ta.value = f.raw; dirty = true; drawPreview(); toast(`Undone: ${u.label}.`, 'success'); };
+    $('#add-q', box).onclick = () => editQuestion(null);
     $$('[data-pv]', box).forEach((b) => { b.onclick = () => { f.pvLang = b.dataset.pv; drawPreview(); }; });
     $('#clear-items', box).onclick = async () => {
-      if (!(await confirmDialog('All questions in this list will be removed (nothing is saved until you press Save).', { title: 'Remove all questions?', okLabel: 'Remove', danger: true }))) return;
-      f.items = []; f.raw = ''; f.rawParsed = ''; f.extraWarnings = [];
-      const ta = $('#q-raw', root); if (ta) ta.value = '';
-      dirty = true;
-      drawPreview();
+      if (!(await confirmDialog('All questions in this list will be removed (nothing is saved until you press Save). You can undo it.', { title: 'Remove all questions?', okLabel: 'Remove', danger: true }))) return;
+      f.extraWarnings = [];
+      commit([], 'remove all');
     };
   }
   // answer changed from the preview dropdown
@@ -569,42 +694,67 @@ export async function renderExamEditor(root, params, ctx) {
   });
 
   // ── participants ─────────────────────────────────────────────────────────
+  let userView = 'all'; // all | selected | not
   function drawPeople() {
     const box = $('#people', root);
     const pool = users.filter((u) => u.status === 'approved');
     const groups = [...new Set(pool.map((u) => u.group).filter(Boolean))].sort();
     const q = userSearch.toLowerCase();
-    const shown = pool.filter((u) => (!userGroup || u.group === userGroup) && (!q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)));
-    const unknown = [...f.allowed].filter((id) => !pool.some((u) => u.uid === id));
+    const inPool = (id) => pool.some((u) => u.uid === id);
+    const selCount = pool.filter((u) => f.allowed.has(u.uid)).length;
+    const shown = pool.filter((u) => (!userGroup || u.group === userGroup)
+      && (userView === 'all' || (userView === 'selected') === f.allowed.has(u.uid))
+      && (!q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)));
+    const unknown = [...f.allowed].filter((id) => !inPool(id));
     const hadFocus = document.activeElement?.id === 'p-search';
+    const prevScroll = $('.user-pick', box)?.scrollTop || 0;
+    const pct = pool.length ? Math.round((selCount / pool.length) * 100) : 0;
+    const gStat = (g) => { const m = pool.filter((u) => u.group === g); const n = m.filter((u) => f.allowed.has(u.uid)).length; return { total: m.length, n }; };
     setHTML(box, html`
-      <div class="toolbar">
-        <input class="input" id="p-search" type="search" placeholder="Search students" value="${userSearch}">
-        ${groups.length ? html`<div class="chips"><button type="button" class="chip ${!userGroup ? 'active' : ''}" data-pg="">Everyone</button>${groups.map((g) => html`<button type="button" class="chip ${userGroup === g ? 'active' : ''}" data-pg="${g}">${g}</button>`)}</div>` : ''}
+      <div class="pick-summary">
+        <div class="grow">
+          <div class="row" style="gap:8px;align-items:baseline"><strong>${selCount} selected</strong><span class="muted">of ${plural(pool.length, 'approved student')}</span></div>
+          <div class="progress mt-1"><span style="width:${pct}%"></span></div>
+          <p class="small muted mt-1">${selCount ? 'Only these students will see this test.' : 'Nobody selected yet — the test will stay invisible to everyone.'}</p>
+        </div>
+        <div class="row"><button type="button" class="btn secondary sm" id="p-all">Select ${userGroup ? `all in “${userGroup}”` : userView !== 'all' || q ? 'all shown' : 'everyone'}</button><button type="button" class="btn ghost sm" id="p-none">Clear</button></div>
       </div>
-      <div class="row between mb-2" style="margin-bottom:10px">
-        <strong>${f.allowed.size} selected</strong>
-        <div class="row"><button type="button" class="btn secondary sm" id="p-all">Select ${userGroup ? `all in “${userGroup}”` : 'all shown'}</button><button type="button" class="btn ghost sm" id="p-none">Clear</button></div>
+      ${groups.length ? html`<div class="group-cards">${groups.map((g) => { const st = gStat(g); const full = st.n === st.total; const part = st.n > 0 && !full;
+        return html`<button type="button" class="group-card ${full ? 'full' : part ? 'part' : ''}" data-gtoggle="${g}" title="${full ? 'Remove' : 'Add'} the whole group">
+          <span class="g-ic">${full ? '✓' : part ? '–' : '＋'}</span><span class="g-name">${g}</span><span class="g-n">${st.n}/${st.total}</span></button>`; })}</div>` : ''}
+      <div class="toolbar">
+        <input class="input" id="p-search" type="search" placeholder="Search name or email" value="${userSearch}">
+        ${groups.length ? html`<div class="chips"><button type="button" class="chip ${!userGroup ? 'active' : ''}" data-pg="">All groups</button>${groups.map((g) => html`<button type="button" class="chip ${userGroup === g ? 'active' : ''}" data-pg="${g}">${g}</button>`)}</div>` : ''}
+        <div class="seg">${[['all', 'All'], ['selected', 'Selected'], ['not', 'Not selected']].map(([v, l]) => html`<button type="button" class="${userView === v ? 'active' : ''}" data-pv2="${v}">${l}</button>`)}</div>
       </div>
       ${pool.length ? html`<div class="user-pick">${shown.map((u) => html`
-          <label><input type="checkbox" data-pu="${u.uid}" ${f.allowed.has(u.uid) ? 'checked' : ''}>
+          <label class="${f.allowed.has(u.uid) ? 'on' : ''}"><input type="checkbox" data-pu="${u.uid}" ${f.allowed.has(u.uid) ? 'checked' : ''}>
             <span class="avatar">${initials(u.name)}</span>
             <span class="grow" style="min-width:0"><span style="font-weight:600">${u.name}</span>${isAdminEmail(u.email) ? html` <span class="badge info">You</span>` : ''}<br><span class="small muted">${u.email}</span></span>
             ${u.group ? html`<span class="badge violet">${u.group}</span>` : ''}
-          </label>`)}${shown.length ? '' : html`<div class="empty small">No match.</div>`}</div>`
+          </label>`)}${shown.length ? '' : html`<div class="empty small">No student matches.</div>`}</div>`
         : html`<div class="alert info">No approved students yet. Approve sign-up requests on the <a href="#/admin/users">Students</a> page — you can save this test as a draft meanwhile.</div>`}
       ${unknown.length ? html`<p class="small muted mt-2">${plural(unknown.length, 'selected account is', 'selected accounts are')} no longer approved and will not see the test.</p>` : ''}`);
+    const list = $('.user-pick', box); if (list) list.scrollTop = prevScroll;
     const s = $('#p-search', box);
     s.oninput = () => { userSearch = s.value; drawPeople(); };
     if (hadFocus) { const n = $('#p-search', box); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
     $$('[data-pg]', box).forEach((b) => { b.onclick = () => { userGroup = b.dataset.pg; drawPeople(); }; });
+    $$('[data-pv2]', box).forEach((b) => { b.onclick = () => { userView = b.dataset.pv2; drawPeople(); }; });
+    $$('[data-gtoggle]', box).forEach((b) => {
+      b.onclick = () => {
+        const members = pool.filter((u) => u.group === b.dataset.gtoggle);
+        const all = members.every((u) => f.allowed.has(u.uid));
+        members.forEach((u) => (all ? f.allowed.delete(u.uid) : f.allowed.add(u.uid)));
+        dirty = true; drawPeople();
+      };
+    });
     $('#p-all', box).onclick = () => { shown.forEach((u) => f.allowed.add(u.uid)); dirty = true; drawPeople(); };
     $('#p-none', box).onclick = () => { f.allowed.clear(); dirty = true; drawPeople(); };
   }
   disposers.push(on(root, 'change', '[data-pu]', (e, cb) => {
     if (cb.checked) f.allowed.add(cb.dataset.pu); else f.allowed.delete(cb.dataset.pu);
-    const strong = $('#people strong', root);
-    if (strong) strong.textContent = `${f.allowed.size} selected`;
+    drawPeople();
   }));
 
   const unsubUsers = watchAllUsers((list) => { users = list; drawPeople(); }, (e) => toast(friendlyError(e), 'error'));

@@ -333,3 +333,15 @@ test('24 parseAnswerKeyAny: JSON map, array, objects, fences, bonus, plain text 
   assert.ok(r.error && r.filled === 0);
   assert.ok(AI_KEY_PROMPT.includes('null'));
 });
+
+test('itemsToJson round-trips through parseJsonQuestions', async () => {
+  const { itemsToJson, parseJsonQuestions, makeItem } = await import('../js/parser.js');
+  const items = [
+    makeItem({ qEn: 'Who?', oEn: ['a1', 'b1', 'c1', 'd1'], qHi: 'कौन?', oHi: ['अ', 'ब', 'स', 'द'], answer: 'b', expEn: 'Because', section: 'Polity' }),
+    makeItem({ qEn: 'Which river?', oEn: ['x', 'y', 'z', 'w'], answer: 'c' }),
+  ];
+  const back = parseJsonQuestions(itemsToJson(items)).items;
+  assert.equal(back.length, 2);
+  assert.deepEqual(back.map((q) => [q.text, q.textHi, q.answer, q.section, q.explanation]), items.map((q) => [q.text, q.textHi, q.answer, q.section, q.explanation]));
+  assert.deepEqual(back[0].optionsHi, items[0].optionsHi);
+});
