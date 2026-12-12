@@ -768,3 +768,23 @@ footer.site-footer { background: transparent; border-top-color: rgba(20, 36, 92,
 .rv-paper-card { position: sticky; top: 76px; overflow: hidden; }
 .rv-paper { height: calc(100vh - 190px); min-height: 420px; }
 @media (max-width: 900px) { .review-split { grid-template-columns: 1fr; } .rv-paper-card { position: static; } .rv-paper { height: 70vh; } }
+
+/* editor v2: import mode, per-question actions, people picker */
+.mode-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 10px 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; }
+.q-actions { display: flex; gap: 2px; flex-wrap: wrap; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); }
+.q-actions .btn.sm { height: 28px; padding: 0 10px; font-size: 12.5px; }
+.q-actions .danger-text { color: var(--bad); margin-left: auto; }
+.edit-lang { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--surface-2); }
+.edit-lang h4 { margin: 0 0 8px; font-size: 14px; }
+.pick-summary { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; padding: 14px 16px; border: 1px solid var(--border); border-radius: 14px; background: linear-gradient(135deg, var(--surface-2), var(--surface)); margin-bottom: 12px; }
+.pick-summary .progress { height: 6px; min-width: 200px; }
+.group-cards { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.group-card { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px 0 8px; border-radius: 12px; border: 1.5px solid var(--border-strong); background: var(--surface); cursor: pointer; font-weight: 600; font-size: 13.5px; color: var(--text-2); transition: all .15s; }
+.group-card .g-ic { width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; background: var(--surface-2); font-size: 13px; }
+.group-card .g-n { font-size: 12px; color: var(--muted, #64748b); font-weight: 700; }
+.group-card:hover { border-color: var(--brand); }
+.group-card.part { border-color: #c7d2fe; background: #eef2ff; }
+.group-card.full { border-color: var(--brand); background: var(--brand); color: #fff; }
+.group-card.full .g-ic { background: rgba(255,255,255,.2); }
+.group-card.full .g-n { color: rgba(255,255,255,.85); }
+.user-pick label.on { background: #f0f5ff; }
