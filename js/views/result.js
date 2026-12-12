@@ -1,5 +1,7 @@
 import { session } from '../session.js';
-import { getExam, getReview, getAttempt, getQuestions } from '../db.js';
+import { getExam, getReview, getAttempt, getQuestions, getPaperMeta, loadPaperBytes } from '../db.js';
+import { mountPdfViewer } from '../pdfviewer.js';
+import { drivePreviewUrl } from '../parser.js';
 import { scoreAttempt } from '../scoring.js';
 import { OPTION_KEYS } from '../config.js';
 import { langAvail, resolveLang, stemView, optView, hasOption, expView, LANG_LABEL } from '../lang.js';
@@ -40,6 +42,7 @@ export async function renderResult(root, { id }) {
   const top = rows[0]?.score;
 
   let filter = 'all';
+  const split = exam.mode === 'omr' && !!key && !!attempt; // PDF test: show the paper beside the review
   const av = langAvail(questions);
   let lang = resolveLang(readJSON('portal.lang', 'en'), av);
 
@@ -131,6 +134,8 @@ export async function renderResult(root, { id }) {
         ${attempt ? html`
           <div class="section-title mt-4">Answer review</div>
           ${key ? html`
+            <div class="${split ? 'review-split' : ''}">
+            ${split ? html`<div class="card rv-paper-card"><div class="card-head"><h3>Question paper</h3><span class="small muted">scroll to find question numbers</span></div><section class="paper-pane rv-paper" id="rv-paper"><div class="paper-tools"></div><div class="paper-scroll"><div class="paper-msg"><span class="spinner"></span><p class="mt-2">Loading paper…</p></div></div></section></div>` : ''}
             <div class="card">
               <div class="card-head">
                 ${av.both ? html`<div class="seg" role="tablist" style="margin-right:12px">${['en', 'hi', 'both'].map((l) => html`<button class="${lang === l ? 'active' : ''}" data-lang="${l}">${LANG_LABEL[l]}</button>`)}</div>` : ''}
@@ -140,7 +145,7 @@ export async function renderResult(root, { id }) {
                 </div>
               </div>
               <div id="review">${reviewList()}</div>
-            </div>` : html`<div class="alert info">The admin has chosen not to show the answer key for this test.</div>`}` : ''}
+            </div></div>` : html`<div class="alert info">The admin has chosen not to show the answer key for this test.</div>`}` : ''}
       </div>`);
     $$('[data-lang]', root).forEach((b) => {
       b.onclick = () => { lang = b.dataset.lang; writeJSON('portal.lang', lang); draw(); };
@@ -155,4 +160,25 @@ export async function renderResult(root, { id }) {
   }
 
   draw();
+  if (split) loadReviewPaper();
+
+  async function loadReviewPaper() {
+    const pane = $('#rv-paper', root);
+    if (!pane) return;
+    try {
+      const meta = await getPaperMeta(id);
+      if (!meta) throw new Error('The question paper is not available.');
+      if (meta.source === 'drive') {
+        setHTML(pane, html`<iframe class="paper-frame" src="${drivePreviewUrl(meta.driveId)}" allow="fullscreen" referrerpolicy="no-referrer" title="Question paper"></iframe>`);
+        return;
+      }
+      const bytes = await loadPaperBytes(id, meta);
+      await mountPdfViewer(pane, bytes);
+    } catch (err) {
+      logError('review paper', err);
+      setHTML($('.paper-scroll', pane) || pane, html`<div class="paper-msg">⚠️ Could not load the question paper.<br><button class="btn secondary sm mt-2" id="rv-retry">Try again</button></div>`);
+      const b = $('#rv-retry', root);
+      if (b) b.onclick = () => { setHTML(pane, html`<div class="paper-tools"></div><div class="paper-scroll"><div class="paper-msg"><span class="spinner"></span></div></div>`); loadReviewPaper(); };
+    }
+  }
 }

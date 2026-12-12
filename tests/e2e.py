@@ -405,6 +405,8 @@ Q4. Fundamental Duties were added by which amendment?
     google_login(page, 'priya@example.com', 'Priya Singh')
     page.goto(BASE + f'#/result/{omr_id}')
     expect(page.locator('.score-hero')).to_contain_text('4')
+    expect(page.locator('#rv-paper canvas').first).to_be_visible(timeout=20000)
+    expect(page.locator('#review .omr-row')).to_have_count(10)
     shot(page, '19-result-omr')
     sign_out(page)
 
