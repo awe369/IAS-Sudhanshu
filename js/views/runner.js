@@ -3,10 +3,10 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import { session } from '../session.js';
 import {
-  watchExam, getAttempt, startAttempt, saveAttemptProgress, submitAttempt,
+  watchExam, getAttempt, watchAttempt, startAttempt, saveAttemptProgress, submitAttempt,
   getQuestions, getPaperMeta, loadPaperBytes, examPhase, attemptDeadline,
 } from '../db.js';
-import { questionStatus } from '../scoring.js';
+import { questionStatus, diffAnswers, adoptRemote } from '../scoring.js';
 import { drivePreviewUrl } from '../parser.js';
 import { mountPdfViewer } from '../pdfviewer.js';
 import { OPTION_KEYS } from '../config.js';
@@ -42,6 +42,7 @@ export async function renderRunner(root, params, ctx = {}) {
   let count = 0;
   let cur = 0;
   let answers = {};
+  let base = {};   // what the server is known to hold; only differences are ever written
   let marked = new Set();
   let visited = new Set([0]);
   let tabSwitches = 0;
@@ -234,14 +235,21 @@ export async function renderRunner(root, params, ctx = {}) {
     if (preview) return;
     const fromServer = attempt || {};
     answers = { ...(fromServer.answers || {}) };
+    base = { ...(fromServer.answers || {}) };
     marked = new Set(fromServer.marked || []);
     visited = new Set(fromServer.visited?.length ? fromServer.visited : [0]);
     tabSwitches = fromServer.tabSwitches || 0;
     const local = readJSON(localKey);
     if (local && local.startedAt === fromServer.startedAt && (local.savedAt || 0) > (fromServer.updatedAt || 0)) {
-      answers = { ...local.answers };
+      // re-apply only what this device changed on top of the server's latest, so another device's answers survive
+      if (local.base && local.answers) {
+        const mine = diffAnswers(local.base, local.answers);
+        Object.keys(mine).forEach((k) => { if (mine[k] == null) delete answers[k]; else answers[k] = mine[k]; });
+      } else {
+        answers = { ...answers, ...local.answers };
+      }
       marked = new Set(local.marked || []);
-      visited = new Set(local.visited || [0]);
+      (local.visited || []).forEach((v) => visited.add(v));
       tabSwitches = Math.max(tabSwitches, local.tabSwitches || 0);
     }
     if (Number.isInteger(local?.cur)) cur = local.cur;
@@ -283,7 +291,7 @@ export async function renderRunner(root, params, ctx = {}) {
   function changed() {
     changeSeq += 1;
     if (preview) return;
-    writeJSON(localKey, { ...snapshot(), cur, savedAt: now(), startedAt: attempt?.startedAt ?? null });
+    writeJSON(localKey, { ...snapshot(), base: { ...base }, cur, savedAt: now(), startedAt: attempt?.startedAt ?? null });
     setSaveState(navigator.onLine ? 'saving' : 'offline');
     scheduleSync();
   }
@@ -296,7 +304,10 @@ export async function renderRunner(root, params, ctx = {}) {
     inflight = true;
     const seq = changeSeq;
     try {
-      await saveAttemptProgress(examId, uid, snapshot());
+      const snap = snapshot();
+      const patch = diffAnswers(base, snap.answers);
+      await saveAttemptProgress(examId, uid, snap, patch);
+      Object.keys(patch).forEach((k) => { if (patch[k] == null) delete base[k]; else base[k] = patch[k]; });
       syncedSeq = Math.max(syncedSeq, seq);
       setSaveState(syncedSeq === changeSeq ? 'saved' : 'saving');
     } catch (err) {
@@ -655,6 +666,13 @@ export async function renderRunner(root, params, ctx = {}) {
     stopTimers();
     scheduleSync.cancel();
     clearTimeout(retryTimer);
+    // fold in anything saved from another device before sending, so nothing is lost
+    if (attempt?.status !== 'submitted') {
+      try {
+        const fresh = await Promise.race([getAttempt(examId, uid), new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 4000))]);
+        if (fresh) { tabSwitches = Math.max(tabSwitches, fresh.tabSwitches || 0); adoptRemote(answers, base, fresh.answers); fresh.visited.forEach((v) => visited.add(v)); if (fresh.status === 'submitted') attempt = fresh; }
+      } catch { /* offline — send what we have; only changed answers are written */ }
+    }
     const payload = snapshot();
     shell(html`<div class="page-loader"><div class="inner"><span class="spinner"></span>${auto ? 'Time is up — submitting your answers…' : 'Submitting your answers…'}</div></div>`);
 
@@ -662,7 +680,7 @@ export async function renderRunner(root, params, ctx = {}) {
     if (attempt?.status !== 'submitted') {
       try {
         await Promise.race([
-          submitAttempt(examId, uid, payload, auto),
+          submitAttempt(examId, uid, payload, auto, diffAnswers(base, payload.answers)),
           new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error('timeout'), { code: 'deadline-exceeded' })), 20000)),
         ]);
       } catch (err) {
@@ -685,7 +703,7 @@ export async function renderRunner(root, params, ctx = {}) {
   function showDone(note = '', payload = null) {
     stage = 'done';
     stopTimers();
-    const ans = payload ? Object.keys(payload.answers).length : Object.keys(attempt?.answers || {}).length;
+    const ans = attempt?.status === 'submitted' || !payload ? Object.keys(attempt?.answers || {}).length : Object.keys(payload.answers).length;
     shell(html`
       <div class="status-page">
         <div class="big-icon" style="background:var(--ok-soft)">✅</div>
@@ -760,6 +778,30 @@ export async function renderRunner(root, params, ctx = {}) {
     else if (firstExam) { /* handled by initial wait */ } else decide();
   });
 
+  // live merge: answers saved from the student's other device appear here, and a submit elsewhere ends this session
+  function repaintAll() {
+    if (exam.mode === 'omr') { for (let i = 0; i < count; i++) paintRow(i); }
+    else { drawQuestion(); for (let i = 0; i < count; i++) paintPal(i); }
+    updateCounts();
+  }
+  const unsubAttempt = preview ? () => {} : watchAttempt(examId, uid, (a) => {
+    if (!a || stage !== 'running' || submitting) return;
+    if (a.status === 'submitted') {
+      attempt = a;
+      toast('This test was submitted from another device.', 'warn', 5000);
+      finish(true);
+      return;
+    }
+    const diff = adoptRemote(answers, base, a.answers);
+    tabSwitches = Math.max(tabSwitches, a.tabSwitches || 0); // the server only accepts a non-decreasing counter
+    a.visited.forEach((v) => visited.add(v));
+    if (diff.length) {
+      writeJSON(localKey, { ...snapshot(), base: { ...base }, cur, savedAt: now(), startedAt: attempt?.startedAt ?? null });
+      repaintAll();
+      toast(`Synced ${plural(diff.length, 'answer')} from your other device.`, 'success', 3500);
+    }
+  }, () => { /* offline / denied: the normal save path reports it */ });
+
   // wait for the first exam snapshot
   await new Promise((resolve) => {
     const t = setInterval(() => { if (exam || examGone) { clearInterval(t); resolve(); } }, 50);
@@ -784,6 +826,7 @@ export async function renderRunner(root, params, ctx = {}) {
     clearTimeout(retryTimer);
     if (stage === 'running' && !preview && syncedSeq !== changeSeq) sync();
     unsubExam();
+    unsubAttempt();
     disposers.forEach((d) => d());
     viewer?.destroy();
     document.removeEventListener('visibilitychange', onVisibility);

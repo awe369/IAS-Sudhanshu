@@ -345,3 +345,31 @@ test('itemsToJson round-trips through parseJsonQuestions', async () => {
   assert.deepEqual(back.map((q) => [q.text, q.textHi, q.answer, q.section, q.explanation]), items.map((q) => [q.text, q.textHi, q.answer, q.section, q.explanation]));
   assert.deepEqual(back[0].optionsHi, items[0].optionsHi);
 });
+
+test('two devices never wipe each other (the phone/laptop bug)', async () => {
+  const { diffAnswers, adoptRemote } = await import('../js/scoring.js');
+  // server holds the phone's 4 answers
+  const server = { 0: 'a', 1: 'b', 2: 'c', 3: 'd' };
+  // laptop opens, adopts them, then answers 35 more
+  const laptop = { ...server }; const laptopBase = { ...server };
+  for (let i = 4; i < 39; i++) laptop[i] = 'a';
+  const patch = diffAnswers(laptopBase, laptop);
+  assert.equal(Object.keys(patch).length, 35);               // only the new ones are written
+  Object.assign(server, patch);
+  // the old phone tab (still showing 4 answers, nothing changed since) wants to sync/submit
+  const phone = { 0: 'a', 1: 'b', 2: 'c', 3: 'd' }; const phoneBase = { ...phone };
+  assert.deepEqual(diffAnswers(phoneBase, phone), {});        // writes nothing → cannot clobber
+  const changed = adoptRemote(phone, phoneBase, server);      // and it picks up the laptop's answers
+  assert.equal(changed.length, 35);
+  assert.equal(Object.keys(phone).length, 39);
+});
+
+test('adoptRemote keeps answers edited on this device and handles clears', async () => {
+  const { adoptRemote, diffAnswers } = await import('../js/scoring.js');
+  const base = { 0: 'a', 1: 'b' }; const mine = { 0: 'c', 1: 'b' }; // I changed Q0 here
+  adoptRemote(mine, base, { 0: 'd', 1: null, 2: 'a' });          // other device: Q0=d, cleared Q1, answered Q2
+  assert.equal(mine[0], 'c');            // my edit wins
+  assert.equal(mine[1], undefined);      // their clear is adopted
+  assert.equal(mine[2], 'a');
+  assert.deepEqual(diffAnswers(base, mine), { 0: 'c' });
+});
