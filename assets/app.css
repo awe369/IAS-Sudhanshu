@@ -788,3 +788,19 @@ footer.site-footer { background: transparent; border-top-color: rgba(20, 36, 92,
 .group-card.full .g-ic { background: rgba(255,255,255,.2); }
 .group-card.full .g-n { color: rgba(255,255,255,.85); }
 .user-pick label.on { background: #f0f5ff; }
+
+/* admin: student answer sheet */
+.ans-head { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; padding: 12px 14px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; }
+.ans-head .big { font-size: 22px; font-weight: 800; }
+.ans-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.ans-chip { width: 34px; height: 30px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); font-size: 12px; font-weight: 700; cursor: pointer; display: inline-grid; place-items: center; font-style: normal; color: var(--text-2); }
+.ans-chip.correct { background: #dcfce7; border-color: #86efac; color: #166534; }
+.ans-chip.wrong { background: #fee2e2; border-color: #fca5a5; color: #991b1b; }
+.ans-chip.skipped, .ans-chip.dropped { background: var(--surface-2); color: var(--muted, #64748b); }
+.ans-legend { display: flex; gap: 14px; margin-top: 8px; color: var(--text-2); }
+.ans-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.ans-legend .ans-chip { width: 14px; height: 14px; border-radius: 4px; cursor: default; }
+.ans-lists > div { margin-top: 4px; line-height: 1.6; word-break: break-word; }
+.ans-row { display: flex; gap: 16px; align-items: center; padding: 8px 4px; border-bottom: 1px solid var(--border); }
+.ans-row .qn { font-weight: 700; min-width: 44px; }
+@media (max-width: 640px) { .ans-head { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

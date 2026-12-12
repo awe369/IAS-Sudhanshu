@@ -326,6 +326,15 @@ Q4. Fundamental Duties were added by which amendment?
     # Q1 ✓, Q2 ✗, Q3 ✓, Q4 blank → 2*2 − 0.66 = 3.34
     expect(row).to_contain_text('3.34')
     shot(page, '15-monitor-scores')
+    row.locator('[data-act="answers"]').click()
+    expect(page.locator('.modal')).to_contain_text('answer sheet')
+    expect(page.locator('.modal .ans-chip.wrong')).to_have_count(2)   # 1 in the grid + 1 in the legend
+    expect(page.locator('.modal .ans-chip.correct').first).to_be_visible()
+    expect(page.locator('.modal .ans-lists')).to_contain_text('Wrong (1): 2')
+    page.click('.modal [data-af="wrong"]')
+    expect(page.locator('.modal .review-item')).to_have_count(1)
+    shot(page, '15b-admin-answers')
+    page.locator('.modal-foot').get_by_role('button', name='Close').click()
     page.click('[data-act="publish-result"]')
     page.locator('.modal').get_by_role('button', name='Publish').click()
     expect(page.get_by_text('Result is published.')).to_be_visible()
