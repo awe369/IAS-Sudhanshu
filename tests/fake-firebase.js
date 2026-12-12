@@ -24,6 +24,8 @@ export class Bytes {
 }
 const ST = { __serverTimestamp: true };
 export const serverTimestamp = () => ST;
+const DEL = { __deleteField: true };
+export const deleteField = () => DEL;
 
 function encode(v) {
   if (v instanceof Timestamp) return { __ts: v.toMillis() };
@@ -173,7 +175,15 @@ export async function updateDoc(ref, patch) {
   await delay();
   const cur = getRaw(ref.path);
   if (!cur) throw err('not-found');
-  const next = { ...cur, ...resolveServer(patch, Date.now()) };
+  const next = { ...cur };
+  const resolved = resolveServer(patch, Date.now());
+  Object.keys(resolved).forEach((k) => {
+    if (!k.includes('.')) { next[k] = resolved[k]; return; }
+    const [top, ...rest] = k.split('.');
+    const sub = rest.join('.');
+    next[top] = { ...(next[top] || {}) };
+    if (resolved[k] && resolved[k].__deleteField) delete next[top][sub]; else next[top][sub] = resolved[k];
+  });
   check('write', ref.path, next);
   data[ref.path] = encode(next);
   persist(); notify();

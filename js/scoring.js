@@ -79,3 +79,39 @@ export function mergeSections(lists) {
     .map((s) => ({ ...s, accuracy: s.correct + s.wrong ? Math.round((s.correct / (s.correct + s.wrong)) * 1000) / 10 : null }))
     .sort((x, y) => (x.accuracy ?? 101) - (y.accuracy ?? 101) || y.total - x.total);
 }
+
+
+// ── multi-device merge helpers ───────────────────────────────────────────────
+/** Keys whose value differs between what the server had (base) and what this device now has. value null = cleared. */
+export function diffAnswers(base, cur) {
+  const out = {};
+  const keys = new Set([...Object.keys(base || {}), ...Object.keys(cur || {})]);
+  keys.forEach((k) => {
+    const a = (base || {})[k] ?? null;
+    const b = (cur || {})[k] ?? null;
+    if (a !== b) out[k] = b;
+  });
+  return out;
+}
+
+/**
+ * Fold answers saved from another device into this one. A question this device has
+ * changed itself since the last sync is never overwritten (this device wins); every other
+ * question takes the server's value. Mutates `answers` and `base`; returns the changed keys.
+ */
+export function adoptRemote(answers, base, remote) {
+  const changedKeys = [];
+  const keys = new Set([...Object.keys(remote || {}), ...Object.keys(base || {})]);
+  keys.forEach((k) => {
+    const r = (remote || {})[k] ?? null;
+    const mine = answers[k] ?? null;
+    const was = base[k] ?? null;
+    if (mine !== was) return; // edited here since last sync → keep mine, it will be sent next
+    if (r !== mine) {
+      if (r == null) delete answers[k]; else answers[k] = r;
+      changedKeys.push(k);
+    }
+    if (r == null) delete base[k]; else base[k] = r;
+  });
+  return changedKeys;
+}

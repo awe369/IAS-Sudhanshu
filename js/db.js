@@ -13,7 +13,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import {
   db, doc, collection, getDoc, getDocs, getDocFromServer, setDoc, updateDoc, deleteDoc,
-  onSnapshot, query, where, serverTimestamp, Timestamp, Bytes,
+  onSnapshot, query, where, serverTimestamp, deleteField, Timestamp, Bytes,
 } from './firebase.js';
 import { PDF_CHUNK_BYTES, ADMIN_EMAILS } from './config.js';
 import { toMillis, now, logError } from './util.js';
@@ -365,9 +365,17 @@ export async function startAttempt(examId, uid, name) {
   return getAttempt(examId, uid);
 }
 
-export function saveAttemptProgress(examId, uid, state) {
+/** `patch` = { questionIndex: 'a' | null } — only the questions that changed. Written as field paths so two
+ *  devices never overwrite each other's answers. */
+function answerFields(patch) {
+  const out = {};
+  Object.keys(patch || {}).forEach((k) => { out[`answers.${k}`] = patch[k] == null ? deleteField() : patch[k]; });
+  return out;
+}
+
+export function saveAttemptProgress(examId, uid, state, patch) {
   return updateDoc(attemptRef(examId, uid), {
-    answers: state.answers,
+    ...answerFields(patch),
     marked: state.marked,
     visited: state.visited,
     tabSwitches: state.tabSwitches,
@@ -375,9 +383,9 @@ export function saveAttemptProgress(examId, uid, state) {
   });
 }
 
-export function submitAttempt(examId, uid, state, auto = false) {
+export function submitAttempt(examId, uid, state, auto = false, patch = {}) {
   return updateDoc(attemptRef(examId, uid), {
-    answers: state.answers,
+    ...answerFields(patch),
     marked: state.marked,
     visited: state.visited,
     tabSwitches: state.tabSwitches,
