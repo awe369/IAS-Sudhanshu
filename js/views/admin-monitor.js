@@ -2,13 +2,15 @@
 //  One test: live monitoring, time controls, evaluation and result publishing.
 // ─────────────────────────────────────────────────────────────────────────────
 import {
-  watchExam, watchAllUsers, watchAttempts, getKey, examPhase, attemptDeadline, setExamPublished,
+  watchExam, watchAllUsers, watchAttempts, getKey, getQuestions, examPhase, attemptDeadline, setExamPublished,
   extendExam, endExamNow, adminResetAttempt, adminForceSubmit, publishResults, unpublishResults, deleteExamDeep,
 } from '../db.js';
-import { scoreAttempt, rankRows } from '../scoring.js';
+import { scoreAttempt, rankRows, sectionBreakdown } from '../scoring.js';
+import { langAvail, resolveLang, stemView, optView, hasOption, LANG_LABEL } from '../lang.js';
+import { OPTION_KEYS } from '../config.js';
 import { phaseBadge } from './admin-exams.js';
 import {
-  html, setHTML, $, on, now, toast, modal, confirmDialog, friendlyError, logError, fmtDateTime, fmtDuration,
+  html, setHTML, $, $$, on, now, toast, modal, confirmDialog, friendlyError, logError, fmtDateTime, fmtDuration,
   fmtAgo, fmtNum, fmtCountdown, plural, withBusy, downloadText, csvRow, initials, fmtMarking,
 } from '../util.js';
 
@@ -19,6 +21,95 @@ export async function renderExamMonitor(root, { id }) {
   let attempts = [];
   let key = null;
   let loadedKeyAt = 0;
+
+  let questions = null;
+  async function ensureQuestions() {
+    if (exam?.mode !== 'cbt') return [];
+    if (!questions) { try { questions = await getQuestions(id); } catch (err) { logError('questions', err); questions = []; } }
+    return questions;
+  }
+
+  /** One student's answer sheet: which questions were right, wrong or skipped. */
+  async function openAnswers(uid) {
+    const row = buildRows().find((r) => r.uid === uid);
+    if (!row?.attempt) return;
+    if (!key?.answers?.length) await refreshKey();
+    const qs = await ensureQuestions();
+    const kk = key?.answers || [];
+    if (!kk.some(Boolean)) { toast('No answer key is set for this test yet, so answers cannot be checked.', 'warn', 5000); return; }
+    const n = exam.mode === 'cbt' ? qs.length : exam.questionCount;
+    const mine = row.attempt.answers || {};
+    const items = Array.from({ length: n }, (_, i) => {
+      const k = kk[i] || null;
+      const a = mine[i] ?? mine[String(i)] ?? null;
+      return { i, k, a, status: !k ? 'dropped' : !a ? 'skipped' : a === k ? 'correct' : 'wrong' };
+    });
+    const sc = scoreAttempt(mine, kk, exam.marksCorrect, exam.marksWrong);
+    const sections = exam.mode === 'cbt' ? sectionBreakdown(qs, kk, mine) : [];
+    const av = langAvail(qs);
+    let lang = resolveLang('en', av);
+    let filter = 'all';
+    const listOf = (st) => items.filter((x) => x.status === st).map((x) => x.i + 1);
+    const labelOf = { correct: 'Correct', wrong: 'Wrong', skipped: 'Not answered', dropped: 'Dropped' };
+
+    await modal({
+      title: `${row.name} — answer sheet`,
+      size: 'wide',
+      body: html`<div id="ans-box"></div>`,
+      actions: [{ label: 'Close', value: true, variant: 'primary' }],
+      onMount: (wrap) => {
+        const box = $('#ans-box', wrap);
+        const draw = () => {
+          const shown = items.filter((x) => filter === 'all' || x.status === filter);
+          const long = (arr) => (arr.length ? arr.join(', ') : '—');
+          setHTML(box, html`
+            <div class="ans-head">
+              <div><div class="small muted">Score</div><div class="big">${fmtNum(sc.score)} <span class="small muted">/ ${fmtNum(sc.maxScore)}</span></div></div>
+              <div><div class="small muted">Correct</div><div class="big" style="color:var(--ok)">${sc.correct}</div></div>
+              <div><div class="small muted">Wrong</div><div class="big" style="color:var(--bad)">${sc.wrong}</div></div>
+              <div><div class="small muted">Not answered</div><div class="big">${sc.unattempted}</div></div>
+              <div><div class="small muted">Accuracy</div><div class="big">${sc.accuracy == null ? '—' : `${sc.accuracy}%`}</div></div>
+            </div>
+            <div class="ans-grid mt-2">${items.map((x) => html`<button type="button" class="ans-chip ${x.status}" data-jump="${x.i}" title="Q${x.i + 1}: ${labelOf[x.status]}">${x.i + 1}</button>`)}</div>
+            <div class="ans-legend small"><span><i class="ans-chip correct"></i>Correct</span><span><i class="ans-chip wrong"></i>Wrong</span><span><i class="ans-chip skipped"></i>Not answered</span></div>
+            <div class="ans-lists small mt-2">
+              <div><strong style="color:var(--bad)">✗ Wrong (${sc.wrong}):</strong> ${long(listOf('wrong'))}</div>
+              <div><strong style="color:var(--ok)">✓ Correct (${sc.correct}):</strong> ${long(listOf('correct'))}</div>
+              <div><strong>— Not answered (${sc.unattempted}):</strong> ${long(listOf('skipped'))}</div>
+            </div>
+            ${sections.length > 1 ? html`<div class="table-wrap mt-2"><table class="table"><thead><tr><th>Section</th><th class="num">Correct</th><th class="num">Wrong</th><th class="num">Not answered</th></tr></thead>
+              <tbody>${sections.map((x) => html`<tr><td>${x.name}</td><td class="num" style="color:var(--ok)">${x.correct}</td><td class="num" style="color:var(--bad)">${x.wrong}</td><td class="num">${x.skipped}</td></tr>`)}</tbody></table></div>` : ''}
+            <div class="row between mt-3">
+              <div class="seg">${[['all', 'All'], ['wrong', 'Wrong'], ['correct', 'Correct'], ['skipped', 'Not answered']].map(([v, l]) => html`<button type="button" class="${filter === v ? 'active' : ''}" data-af="${v}">${l}</button>`)}</div>
+              ${av.both && exam.mode === 'cbt' ? html`<div class="seg">${['en', 'hi', 'both'].map((l) => html`<button type="button" class="${lang === l ? 'active' : ''}" data-al="${l}">${LANG_LABEL[l]}</button>`)}</div>` : ''}
+            </div>
+            <div class="ans-list mt-2">${shown.length ? shown.map(({ i, k, a, status }) => {
+              const tag = { correct: html`<span class="badge ok">Correct</span>`, wrong: html`<span class="badge bad">Wrong</span>`, skipped: html`<span class="badge">Not answered</span>`, dropped: html`<span class="badge warn">Dropped</span>` }[status];
+              if (exam.mode === 'omr') {
+                return html`<div class="ans-row omr-line" id="ans-q-${i}"><span class="qn">Q${i + 1}</span>
+                  <span>Student: <strong>${a ? a.toUpperCase() : '—'}</strong></span><span>Correct: <strong>${k ? k.toUpperCase() : '—'}</strong></span>${tag}</div>`;
+              }
+              const q = qs[i] || { text: '', options: [] };
+              return html`<div class="review-item" id="ans-q-${i}">
+                <div class="row between"><strong>Question ${i + 1}</strong>${tag}</div>
+                <div class="q-text mt-1" style="font-size:14.5px">${q.section ? html`<span class="badge violet" style="margin-bottom:6px">${q.section}</span>` : ''}${stemView(q, lang)}</div>
+                <div class="options">${OPTION_KEYS.map((o, oi) => (hasOption(q, oi) ? html`
+                  <div class="option ${o === k ? 'correct' : o === a ? 'wrong' : ''}"><span class="key">${o}</span><span class="o-wrap">${optView(q, oi, lang)}${o === a ? html` <span class="small muted">(student's answer)</span>` : ''}</span></div>` : ''))}</div>
+              </div>`;
+            }) : html`<div class="empty"><p>No questions in this filter.</p></div>`}</div>`);
+          $$('[data-af]', box).forEach((b) => { b.onclick = () => { filter = b.dataset.af; draw(); }; });
+          $$('[data-al]', box).forEach((b) => { b.onclick = () => { lang = b.dataset.al; draw(); }; });
+          $$('[data-jump]', box).forEach((b) => {
+            b.onclick = () => {
+              if (filter !== 'all' && filter !== items[Number(b.dataset.jump)].status) { filter = 'all'; draw(); }
+              $(`#ans-q-${b.dataset.jump}`, box)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            };
+          });
+        };
+        draw();
+      },
+    });
+  }
 
   async function refreshKey() {
     try { key = await getKey(id); loadedKeyAt = Date.now(); } catch (err) { logError('key', err); key = { answers: [], explanations: [] }; }
@@ -121,6 +212,7 @@ export async function renderExamMonitor(root, { id }) {
                 <td class="num">${r.attempt ? html`<span style="${r.attempt.tabSwitches > 3 ? 'color:var(--bad);font-weight:700' : ''}">${r.attempt.tabSwitches}</span>` : '—'}</td>
                 <td class="small nowrap">${r.attempt ? fmtAgo(r.attempt.updatedAt) : '—'}</td>
                 <td class="num nowrap">
+                  ${r.attempt && r.answered ? html`<button class="btn secondary sm" data-act="answers" data-uid="${r.uid}">View answers</button>` : ''}
                   ${r.state === 'writing' || r.state === 'timeout' ? html`<button class="btn ghost sm" data-act="force" data-uid="${r.uid}">Submit for them</button>` : ''}
                   ${r.attempt ? html`<button class="btn ghost sm" data-act="reset" data-uid="${r.uid}" title="Delete this attempt so the student can start again">Reset</button>` : ''}
                 </td>
@@ -139,6 +231,7 @@ export async function renderExamMonitor(root, { id }) {
             <div class="row">
               <button class="btn ghost sm" data-act="reload-key" title="Reload answer key">↻ Recalculate</button>
               <button class="btn secondary sm" data-act="csv" ${started ? '' : 'disabled'}>Export CSV</button>
+              <button class="btn secondary sm" data-act="answers-csv" ${started ? '' : 'disabled'} title="Every student's answer to every question, marked ✓ / ✗">Export all answers</button>
               ${exam.resultsPublished ? html`<button class="btn ghost sm" data-act="unpublish-result">Hide result</button>` : ''}
               <button class="btn ${exam.resultsPublished ? 'secondary' : 'primary'}" data-act="publish-result" ${started && keyCount ? '' : 'disabled'}>${exam.resultsPublished ? 'Publish again' : 'Publish result'}</button>
             </div>
@@ -195,6 +288,22 @@ export async function renderExamMonitor(root, { id }) {
         return run(() => adminResetAttempt(id, b.dataset.uid), 'Attempt reset.');
       case 'reload-key':
         return run(async () => { await refreshKey(); draw(); }, 'Scores recalculated.');
+      case 'answers':
+        return withBusy(b, () => openAnswers(b.dataset.uid), 'Opening…');
+      case 'answers-csv': {
+        await refreshKey();
+        const kk = key?.answers || [];
+        const n = exam.mode === 'cbt' ? (await ensureQuestions()).length : exam.questionCount;
+        const head = ['Name', 'Email', 'Group', 'Status', 'Score', 'Correct', 'Wrong', 'Not answered', ...Array.from({ length: n }, (_, i) => `Q${i + 1}`)];
+        const lines = [csvRow(head), csvRow(['ANSWER KEY', '', '', '', '', '', '', '', ...Array.from({ length: n }, (_, i) => (kk[i] || '').toUpperCase())])];
+        rows.filter((r) => r.attempt).forEach((r) => {
+          const a = r.attempt.answers || {};
+          lines.push(csvRow([r.name, r.email, r.group, r.state, r.hasScore ? r.score : '', r.correct ?? '', r.wrong ?? '', r.unattempted ?? '',
+            ...Array.from({ length: n }, (_, i) => { const v = a[i] ?? a[String(i)]; if (!v) return '-'; if (!kk[i]) return v.toUpperCase(); return `${v.toUpperCase()} ${v === kk[i] ? '✓' : '✗'}`; })]));
+        });
+        downloadText(`${exam.title.replace(/[^\w\- ]+/g, '').trim() || 'answers'} - all answers.csv`, `\uFEFF${lines.join('\n')}`);
+        return undefined;
+      }
       case 'csv': {
         const lines = [csvRow(['Rank', 'Name', 'Email', 'Group', 'Status', 'Score', 'Correct', 'Wrong', 'Not answered', 'Tab switches', 'Started', 'Submitted'])];
         const ranked = rankRows(rows.filter((r) => r.hasScore));
