@@ -56,7 +56,7 @@ export async function renderRunner(root, params, ctx = {}) {
 
   function shell(content) {
     document.body.classList.remove('exam-mode');
-    document.body.classList.add('exam-mode');
+    document.body.classList.add('exam-mode', 'bright');
     setHTML(root, html`
       <div class="runner">
         <div class="runner-bar">
@@ -834,7 +834,7 @@ export async function renderRunner(root, params, ctx = {}) {
     window.removeEventListener('pagehide', onPageHide);
     window.removeEventListener('online', onOnline);
     window.removeEventListener('offline', onOffline);
-    document.body.classList.remove('exam-mode');
+    document.body.classList.remove('exam-mode', 'bright');
     if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
   };
 }
