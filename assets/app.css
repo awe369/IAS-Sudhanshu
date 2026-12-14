@@ -804,3 +804,100 @@ footer.site-footer { background: transparent; border-top-color: rgba(20, 36, 92,
 .ans-row { display: flex; gap: 16px; align-items: center; padding: 8px 4px; border-bottom: 1px solid var(--border); }
 .ans-row .qn { font-weight: 700; min-width: 44px; }
 @media (max-width: 640px) { .ans-head { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   Ivory look — calm paper, serif headings, one red accent.
+   Applied while the student dashboard is open (body.ivory).
+   ───────────────────────────────────────────────────────────────────────────── */
+body.ivory {
+  --iv-paper: #f6f1e7; --iv-paper-2: #efe8d8; --iv-ink: #1c1a17; --iv-ink-2: #4a443a; --iv-ink-3: #8a8070;
+  --iv-rule: #d9d0bd; --iv-red: #b8381c; --iv-red-soft: #f3d9d1; --iv-green: #2f6b3a; --iv-green-soft: #dfe9d6;
+  --iv-serif: 'Newsreader', 'Noto Serif Devanagari', Georgia, serif;
+  background: var(--iv-paper); color: var(--iv-ink);
+}
+body.ivory ::selection { background: rgba(184, 56, 28, .18); }
+body.ivory .topbar { background: rgba(246, 241, 231, .94); border-bottom: 1px solid var(--iv-ink); backdrop-filter: none; }
+body.ivory .brand-mark { background: var(--iv-ink); color: var(--iv-paper); box-shadow: none; border-radius: 50%; font-family: var(--iv-serif); }
+body.ivory .brand-name { font-family: var(--iv-serif); font-style: italic; font-weight: 500; font-size: 20px; color: var(--iv-ink); }
+body.ivory .brand-sub { color: var(--iv-ink-2); }
+body.ivory .nav a { border-radius: 0; color: var(--iv-ink-2); padding: 8px 2px; margin: 0 10px; }
+body.ivory .nav a:hover { background: none; color: var(--iv-red); }
+body.ivory .nav a.active { background: none; color: var(--iv-ink); box-shadow: inset 0 -2px 0 var(--iv-red); }
+body.ivory .user-btn { color: var(--iv-ink); }
+body.ivory .user-btn:hover { background: var(--iv-paper-2); border-color: var(--iv-rule); }
+body.ivory .avatar { background: var(--iv-ink); color: var(--iv-paper); }
+body.ivory footer.site-footer { background: var(--iv-paper); border-top-color: var(--iv-rule); color: var(--iv-ink-3); }
+
+.iv-dash { max-width: 1120px; padding-top: 56px; color: var(--iv-ink); }
+.iv-hero { display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-end; justify-content: space-between; }
+.iv-hero-text { flex: 1 1 460px; min-width: 0; }
+.iv-eyebrow { margin: 0 0 14px; font-size: 12px; letter-spacing: .18em; text-transform: uppercase; color: var(--iv-red); font-weight: 600; }
+.iv-hero h1 { font-family: var(--iv-serif); font-weight: 400; font-size: clamp(40px, 6vw, 64px); line-height: 1.04; letter-spacing: -.02em; }
+.iv-hero h1 em { font-weight: 500; }
+.iv-lede { margin-top: 18px; font-size: 17px; line-height: 1.6; color: var(--iv-ink-2); max-width: 470px; }
+.iv-stats { display: flex; border: 1px solid var(--iv-ink); border-radius: 4px; }
+.iv-stats > div { padding: 16px 28px; }
+.iv-stats > div + div { border-left: 1px solid var(--iv-ink); }
+.iv-stats b { display: block; font-family: var(--iv-serif); font-weight: 400; font-size: 40px; line-height: 1; }
+.iv-stats span { display: block; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--iv-ink-2); margin-top: 6px; }
+
+.iv-tabs { display: flex; gap: 28px; margin-top: 56px; border-bottom: 1px solid var(--iv-ink); overflow-x: auto; }
+.iv-tabs button { border: 0; background: none; padding: 0 0 12px; margin-bottom: -1px; font-weight: 600; font-size: 14px; color: var(--iv-ink-2); border-bottom: 3px solid transparent; cursor: pointer; white-space: nowrap; }
+.iv-tabs button:hover { color: var(--iv-ink); }
+.iv-tabs button.active { color: var(--iv-ink); border-bottom-color: var(--iv-red); }
+
+.iv-row { display: flex; flex-wrap: wrap; gap: 24px; align-items: center; padding: 32px 0; border-bottom: 1px solid var(--iv-rule); animation: rise .5s var(--ease) both; }
+.iv-row:nth-child(2) { animation-delay: .06s; } .iv-row:nth-child(n+3) { animation-delay: .12s; }
+.iv-num { font-family: var(--iv-serif); font-size: 44px; line-height: 1; width: 64px; color: #a39a86; font-variant-numeric: lining-nums; }
+.iv-row.is-live .iv-num { color: var(--iv-red); }
+.iv-main { flex: 1 1 320px; min-width: 0; }
+.iv-titleline { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.iv-row .title { font-family: var(--iv-serif); font-weight: 600; font-size: 28px; line-height: 1.2; letter-spacing: -.01em; }
+.iv-row.is-done .title { color: var(--iv-ink-2); }
+.iv-row .desc { margin-top: 8px; color: var(--iv-ink-2); font-size: 15px; line-height: 1.55; }
+.iv-meta { margin-top: 12px; font-size: 13px; color: var(--iv-ink-2); letter-spacing: .02em; }
+.iv-act { text-align: right; margin-left: auto; }
+.iv-when { font-size: 13px; color: var(--iv-ink-2); margin-bottom: 10px; min-height: 1em; }
+.iv-when strong { color: var(--iv-ink); font-variant-numeric: tabular-nums; }
+
+.iv-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--iv-ink); color: var(--iv-ink); white-space: nowrap; }
+.iv-badge .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: pulse 1.4s infinite; }
+.iv-badge.live { background: var(--iv-red); border-color: var(--iv-red); color: #fff; }
+.iv-badge.warn { background: var(--iv-red-soft); border-color: #e0b3a6; color: #7d2412; }
+.iv-badge.ok { background: var(--iv-green-soft); border-color: #b9cfae; color: var(--iv-green); }
+.iv-badge.bad { border-color: var(--iv-rule); color: var(--iv-ink-3); }
+
+.iv-btn { display: inline-flex; align-items: center; gap: 10px; padding: 13px 24px; border-radius: 2px; font-weight: 600; font-size: 15px; border: 1px solid var(--iv-ink); color: var(--iv-ink); background: none; transition: background .15s, color .15s; }
+.iv-btn:hover { text-decoration: none; background: var(--iv-paper-2); }
+.iv-btn.primary { background: var(--iv-ink); color: var(--iv-paper); }
+.iv-btn.primary:hover { background: var(--iv-red); border-color: var(--iv-red); }
+.iv-btn:focus-visible { outline: 3px solid rgba(184, 56, 28, .35); outline-offset: 2px; }
+
+.iv-empty { padding: 56px 0; text-align: center; color: var(--iv-ink-2); border-bottom: 1px solid var(--iv-rule); }
+.iv-empty h3 { font-family: var(--iv-serif); font-weight: 500; font-size: 26px; color: var(--iv-ink); margin-bottom: 6px; }
+
+@media (max-width: 760px) {
+  .iv-dash { padding-top: 32px; }
+  .iv-stats { width: 100%; }
+  .iv-stats > div { flex: 1; padding: 14px 16px; }
+  .iv-stats b { font-size: 32px; }
+  .iv-tabs { margin-top: 36px; }
+  .iv-num { width: auto; font-size: 32px; }
+  .iv-row { gap: 14px; padding: 24px 0; }
+  .iv-row .title { font-size: 23px; }
+  .iv-act { text-align: left; margin-left: 0; width: 100%; }
+  .iv-btn { width: 100%; justify-content: center; }
+}
+/* Ivory rows reuse .exam-card / .hero-band hooks; undo the card look there. */
+.iv-hero.hero-band { background: none; border: 0; box-shadow: none; padding: 0; margin: 0; color: inherit; border-radius: 0; overflow: visible; }
+.iv-hero.hero-band::before, .iv-hero.hero-band::after { content: none; }
+.iv-row.exam-card { flex-direction: row; background: none; border: 0; border-bottom: 1px solid var(--iv-rule); border-radius: 0; box-shadow: none; padding: 32px 0; gap: 24px; overflow: visible; transform: none; }
+.iv-row.exam-card::before { content: none; }
+.iv-row.exam-card:hover { transform: none; box-shadow: none; border-color: var(--iv-rule); }
+.iv-row.exam-card.is-live { border-color: var(--iv-rule); box-shadow: none; }
+.iv-row.exam-card .title { font-family: var(--iv-serif); font-size: 28px; font-weight: 600; }
+.iv-row.exam-card .desc { display: block; -webkit-line-clamp: unset; overflow: visible; }
+@media (max-width: 760px) { .iv-row.exam-card { padding: 24px 0; gap: 14px; } .iv-row.exam-card .title { font-size: 23px; } }
+.iv-hero.hero-band h1 { color: var(--iv-ink); font-size: clamp(40px, 6vw, 64px); }
+.iv-hero.hero-band .iv-eyebrow { color: var(--iv-red); margin: 0 0 14px; }
+.iv-hero.hero-band .iv-lede { color: var(--iv-ink-2); margin-top: 18px; }

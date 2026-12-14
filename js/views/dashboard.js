@@ -6,6 +6,7 @@ import {
 
 export async function renderDashboard(root) {
   const uid = session.user.uid;
+  document.body.classList.add('ivory');
   let exams = null;
   let error = null;
   const attempts = new Map(); // examId → attempt | null
@@ -43,27 +44,28 @@ export async function renderDashboard(root) {
     return { phase, done: true, label: 'Missed', badge: 'bad', cta: null, note: 'You did not attempt this test.' };
   }
 
-  function examCard(e) {
+  function examCard(e, i) {
     const st = cardState(e);
+    const live = st.phase === 'live' && !st.done;
+    const meta = [fmtDateTime(e.startAt), fmtDuration(e.durationMin * 60000), plural(e.questionCount, 'question'), fmtMarking(e.marksCorrect, e.marksWrong)];
     return html`
-      <article class="card exam-card ${st.phase === 'live' && !st.done ? 'is-live' : ''}">
-        <div class="row between" style="align-items:flex-start">
-          <div class="title">${e.title}</div>
-          <span class="badge ${st.badge}">${st.badge === 'live' ? html`<span class="dot"></span>` : ''}${st.label}</span>
+      <article class="exam-card iv-row ${live ? 'is-live' : ''} ${st.done ? 'is-done' : ''}">
+        <div class="iv-num">${String(i + 1).padStart(2, '0')}</div>
+        <div class="iv-main">
+          <div class="iv-titleline">
+            <h2 class="title">${e.title}</h2>
+            <span class="iv-badge ${st.badge}">${st.badge === 'live' ? html`<span class="dot"></span>` : ''}${st.label}</span>
+          </div>
+          ${e.description ? html`<p class="desc">${e.description}</p>` : ''}
+          <p class="iv-meta">${meta.join(' · ')}</p>
         </div>
-        ${e.description ? html`<div class="desc">${e.description}</div>` : ''}
-        <div class="exam-meta">
-          <div><div class="k">Starts</div><div class="v">${fmtDateTime(e.startAt)}</div></div>
-          <div><div class="k">Duration</div><div class="v">${fmtDuration(e.durationMin * 60000)}</div></div>
-          <div><div class="k">Questions</div><div class="v">${e.questionCount}</div></div>
-        </div>
-        <div class="foot">
-          <span class="small muted">${st.phase === 'upcoming'
+        <div class="iv-act">
+          <div class="iv-when">${st.phase === 'upcoming'
             ? html`Opens in <strong data-cd="${e.startAt}">${fmtCountdown(e.startAt - now())}</strong>`
-            : st.phase === 'live' && !st.done
+            : live
               ? html`Closes in <strong data-cd="${e.endAt}">${fmtCountdown(e.endAt - now())}</strong>`
-              : (st.note || `${fmtMarking(e.marksCorrect, e.marksWrong)} marking`)}</span>
-          ${st.cta ? html`<a class="btn ${st.cta.variant}" href="${st.cta.href}">${st.cta.text}</a>` : ''}
+              : (st.note || '')}</div>
+          ${st.cta ? html`<a class="iv-btn ${st.cta.variant}" href="${st.cta.href}">${st.cta.text}${st.cta.variant === 'primary' ? html` <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg>` : ''}</a>` : ''}
         </div>
       </article>`;
   }
@@ -82,23 +84,27 @@ export async function renderDashboard(root) {
     const first = (session.profile?.name || '').split(' ')[0];
 
     setHTML(root, html`
-      <div class="container">
-        <section class="hero-band">
-          <h1>${greeting()}${first ? `, ${first}` : ''}</h1>
-          <p>${liveCount ? html`<span class="live-note">${plural(liveCount, 'test')} live right now.</span> Good luck — stay calm and read every option.` : 'Your assigned tests appear here. Practise like it is the real exam.'}</p>
-          <div class="hero-stats">
-            <div class="hero-stat"><b>${liveCount}</b><span>Live now</span></div>
-            <div class="hero-stat"><b>${active.length - liveCount}</b><span>Upcoming</span></div>
-            <div class="hero-stat"><b>${past.length}</b><span>Completed</span></div>
+      <div class="container iv-dash">
+        <section class="hero-band iv-hero">
+          <div class="iv-hero-text">
+            <p class="iv-eyebrow">${todayLabel()}</p>
+            <h1>${greeting()}${first ? html`, <br><em>${first}.</em>` : '.'}</h1>
+            <p class="iv-lede">${liveCount
+              ? `${liveCount === 1 ? 'One test is' : `${liveCount} tests are`} open right now. Read every option, mark what you doubt, and keep an eye on the clock.`
+              : 'Your assigned tests appear here. Practise like it is the real exam.'}</p>
+          </div>
+          <div class="iv-stats">
+            <div><b>${liveCount}</b><span>Live now</span></div>
+            <div><b>${active.length - liveCount}</b><span>Upcoming</span></div>
+            <div><b>${past.length}</b><span>Completed</span></div>
           </div>
         </section>
-        <div class="tabs" role="tablist">
-          <button class="${tab === 'active' ? 'active' : ''}" data-tab="active">Live & upcoming (${active.length})</button>
+        <div class="iv-tabs" role="tablist">
+          <button class="${tab === 'active' ? 'active' : ''}" data-tab="active">Live &amp; upcoming (${active.length})</button>
           <button class="${tab === 'past' ? 'active' : ''}" data-tab="past">Completed (${past.length})</button>
         </div>
-        ${list.length ? html`<div class="exam-list">${list.map((x) => examCard(x.e))}</div>` : html`
-          <div class="card empty">
-            <div class="icon">${tab === 'active' ? '🗓️' : '📄'}</div>
+        ${list.length ? html`<div class="iv-list">${list.map((x, i) => examCard(x.e, i))}</div>` : html`
+          <div class="iv-empty">
             <h3>${tab === 'active' ? 'No tests scheduled for you' : 'No completed tests yet'}</h3>
             <p>${tab === 'active' ? 'When the admin assigns you a test it will show up here instantly.' : 'Tests you finish will be listed here with their results.'}</p>
           </div>`}
@@ -120,10 +126,14 @@ export async function renderDashboard(root) {
     $$('[data-cd]', root).forEach((el) => { el.textContent = fmtCountdown(Number(el.dataset.cd) - now()); });
   }, 1000);
 
-  return () => { unsub(); clearInterval(tick); };
+  return () => { unsub(); clearInterval(tick); document.body.classList.remove('ivory'); };
 }
 
 function greeting() {
   const h = new Date().getHours();
   return h < 5 ? 'Burning the midnight oil' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+}
+
+function todayLabel() {
+  return new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(now()));
 }
