@@ -412,3 +412,11 @@ test('upsc: duty streak needs 3 ticks a day; an unfinished today does not break 
   assert.equal(upsc.dutyStreak({ ...d, '2027-01-01': ['a', 'b', 'c'] }, '2027-01-01'), 3);
   assert.equal(upsc.dutyHistory(d, '2027-01-01').length, 14);
 });
+
+test('names: first letter of every word is capital, the rest is untouched', async () => {
+  const { capName } = await import('../js/util.js');
+  assert.equal(capName('ravi kumar'), 'Ravi Kumar');
+  assert.equal(capName('s.k. McDonald'), 'S.K. McDonald');
+  assert.equal(capName('रवि कुमार'), 'रवि कुमार');
+  assert.equal(capName(undefined), '');
+});

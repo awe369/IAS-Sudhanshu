@@ -129,6 +129,8 @@ export function fmtNum(n, digits = 2) {
   return Number(n.toFixed(digits)).toString();
 }
 export const fmtMarking = (c, w) => (Number(w) ? `+${c} / −${w}` : `+${c} · no negative`);
+/** "ravi kumar" → "Ravi Kumar". Other letters stay as typed. */
+export const capName = (name) => String(name || '').replace(/(^|[\s.])(\p{Ll})/gu, (_, a, b) => a + b.toUpperCase());
 export const initials = (name) =>
   String(name || '').trim().split(/\s+/).slice(0, 2).map((p) => p[0] || '').join('').toUpperCase() || '?';
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

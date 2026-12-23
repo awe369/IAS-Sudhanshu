@@ -92,7 +92,7 @@ def run(p):
 
     step('Ravi creates an account with e-mail → waiting for approval')
     page.click('#switch')
-    page.fill('#f-name', 'Ravi Kumar')
+    page.fill('#f-name', 'ravi kumar')
     page.fill('#f-email', 'ravi@example.com')
     page.fill('#f-pass', 'secret123')
     page.click('#submit-btn')

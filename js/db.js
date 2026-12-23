@@ -16,7 +16,7 @@ import {
   onSnapshot, query, where, serverTimestamp, deleteField, Timestamp, Bytes,
 } from './firebase.js';
 import { PDF_CHUNK_BYTES, ADMIN_EMAILS } from './config.js';
-import { toMillis, now, logError } from './util.js';
+import { toMillis, now, logError, capName } from './util.js';
 import { normTags } from './tags.js';
 
 const userRef = (uid) => doc(db, 'users', uid);
@@ -34,7 +34,7 @@ function normUser(snap) {
   return {
     id: snap.id,
     uid: snap.id,
-    name: d.name || 'Unnamed',
+    name: capName(d.name) || 'Unnamed',
     email: d.email || '',
     photoURL: d.photoURL || '',
     status: d.status || 'pending',
@@ -79,7 +79,7 @@ function normAttempt(snap) {
   const d = snap.data() || {};
   return {
     uid: snap.id,
-    name: d.name || '',
+    name: capName(d.name),
     answers: d.answers || {},
     marked: Array.isArray(d.marked) ? d.marked : [],
     visited: Array.isArray(d.visited) ? d.visited : [],
@@ -429,7 +429,7 @@ export const unpublishResults = (exam) => updateDoc(examRef(exam.id), { resultsP
 export async function getReview(examId) {
   const [lb, sol] = await Promise.all([getDoc(reviewRef(examId, 'leaderboard')), getDoc(reviewRef(examId, 'solutions'))]);
   return {
-    leaderboard: lb.exists() ? lb.data() : { rows: [], maxScore: 0, total: 0 },
+    leaderboard: lb.exists() ? { ...lb.data(), rows: (lb.data().rows || []).map((r) => ({ ...r, name: capName(r.name) })) } : { rows: [], maxScore: 0, total: 0 },
     solutions: sol.exists() ? sol.data() : { answers: [], explanations: [], explanationsHi: [], hidden: true },
   };
 }
