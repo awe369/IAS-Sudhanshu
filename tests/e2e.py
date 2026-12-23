@@ -161,6 +161,21 @@ def run(p):
     page.locator('.modal').get_by_role('button', name='Delete tag').click()
     expect(page.locator('.tag-bar [data-tag="Night"]')).to_have_count(0)
     expect(page.locator('tr', has_text='Priya Singh')).to_contain_text('PGT')
+    ravi = page.locator('tr', has_text='Ravi Kumar')
+    ravi.locator('[data-untag="UPSC"]').click()
+    expect(page.locator('.modal')).to_contain_text('normal home screen')
+    page.wait_for_timeout(300)
+    shot(page, '04e-remove-tag')
+    page.locator('.modal').get_by_role('button', name='Cancel').click()
+    expect(ravi.locator('[data-tag]')).to_have_count(2)                # cancel keeps it
+    ravi.locator('[data-untag="UPSC"]').click()
+    page.locator('.modal').get_by_role('button', name='Remove tag').click()
+    expect(ravi.locator('[data-tag="UPSC"]')).to_have_count(0)
+    expect(ravi.locator('[data-tag="Morning"]')).to_have_count(1)      # the other tag stays
+    ravi.locator('[data-ua="tags"]').click()
+    page.click('.modal [data-tp="UPSC"]')
+    page.locator('.modal').get_by_role('button', name='Save tags').click()
+    expect(ravi.locator('[data-tag="UPSC"]')).to_have_count(1)
 
     step('Mistake notebook is switched on for Ravi only')
     page.locator('tr', has_text='Ravi Kumar').locator('[data-ua="notebook"]').click()

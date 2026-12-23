@@ -78,8 +78,7 @@ export function mountTagPicker(box, { selected = [], all = [], inputId = 'tag-ne
   const draw = () => {
     const options = normTags([...chosen, ...all, ...SUGGESTED]).sort((a, b) => a.localeCompare(b));
     setHTML($('[data-tp-list]', box), html`${options.map((t) => tagButton(t, 'tp', { on: hasTag(chosen, t) }))}`);
-    $('[data-tp-note]', box).textContent = lookNote(chosen)
-      || 'Tap to add or remove. A student can have several tags.';
+    $('[data-tp-note]', box).textContent = `Tap to add, tap again to remove. ${lookNote(chosen) || 'A student can have several tags.'}`;
     $$('[data-tp]', box).forEach((b) => {
       b.onclick = () => {
         const t = b.dataset.tp;

@@ -4,7 +4,7 @@ import {
   html, setHTML, $, $$, on, toast, confirmDialog, modal, friendlyError, fmtAgo, fmtDateTime, initials, plural, now, fmtCountdown,
 } from '../util.js';
 import {
-  cleanTag, hasTag, withTag, withoutTag, renameTag, tagPatch, tagStats, tagButton, mountTagPicker, lookNote, TAG_MAX,
+  cleanTag, hasTag, withTag, withoutTag, renameTag, tagPatch, tagStats, tagButton, tagTone, mountTagPicker, lookNote, TAG_MAX,
 } from '../tags.js';
 
 function avatar(u) {
@@ -65,6 +65,15 @@ async function editTags(u, allTags) {
     ],
   });
   if (r) toast('Tags saved.', 'success');
+}
+
+/** The × on a tag: takes that one tag from one student. */
+async function removeTag(u, tag) {
+  const left = withoutTag(u.tags, tag);
+  const home = lookNote([tag]) ? `${lookNote(left, 'They will then see') || 'They will then see the normal home screen.'} ` : '';
+  const ok = await confirmDialog(`${home}Tests already given to them stay. New tests for “${tag}” will not reach them.`,
+    { title: `Remove “${tag}” from ${u.name}?`, okLabel: 'Remove tag', danger: true });
+  if (ok) await act(() => adminUpdateUser(u.uid, tagPatch(left)), `“${tag}” removed from ${u.name}.`);
 }
 
 async function approveWithTags(u, allTags) {
@@ -147,6 +156,7 @@ function userHandlers(root, getUsers, getTags) {
     if (a === 'edit') return editUser(u, getTags());
     if (a === 'notebook') return act(() => adminUpdateUser(u.uid, { mistakes: !u.mistakes }), `Mistake notebook ${u.mistakes ? 'hidden from' : 'opened for'} ${u.name}.`);
     if (a === 'tags') return editTags(u, getTags());
+    if (a === 'untag') return removeTag(u, b.dataset.untag);
     if (a === 'block') {
       if (await confirmDialog(`${u.name} will lose access to all tests immediately.`, { title: 'Block this account?', okLabel: 'Block', danger: true })) {
         act(() => adminUpdateUser(u.uid, { status: 'blocked' }), `${u.name} blocked.`);
@@ -301,7 +311,7 @@ export async function renderAdminUsers(root) {
             <tbody>${list.map((u) => html`
               <tr>
                 <td><div class="person">${avatar(u)}<div style="min-width:0"><div class="n">${u.name}</div><div class="e">${u.email}</div></div></div></td>
-                <td><div class="tag-row tag-cell">${u.tags.map((t) => tagButton(t, 'tag', { on: hasTag([t], tag), title: 'Show only these students' }))}${u.status === 'approved' ? html`<button type="button" class="tag-add" data-ua="tags" data-uid="${u.uid}" aria-label="Change tags for ${u.name}">${u.tags.length ? '+' : '+ Tag'}</button>` : ''}</div></td>
+                <td><div class="tag-row tag-cell">${u.tags.map((t) => html`<span class="tag-pair">${tagButton(t, 'tag', { on: hasTag([t], tag), title: 'Show only these students' })}<button type="button" class="tag-x ${tagTone(t)}" data-ua="untag" data-uid="${u.uid}" data-untag="${t}" title="Remove this tag" aria-label="Remove tag ${t} from ${u.name}">×</button></span>`)}${u.status === 'approved' ? html`<button type="button" class="tag-add" data-ua="tags" data-uid="${u.uid}" aria-label="Change tags for ${u.name}">${u.tags.length ? '+' : '+ Tag'}</button>` : ''}</div></td>
                 <td>${u.status === 'approved' ? html`<button type="button" class="switch" role="switch" aria-checked="${String(u.mistakes)}" aria-label="Mistake notebook for ${u.name}" data-ua="notebook" data-uid="${u.uid}"><i></i>${u.mistakes ? 'On' : 'Off'}</button>` : ''}</td>
                 <td>${statusBadge(u.status)}</td>
                 <td class="nowrap small" title="${fmtDateTime(u.createdAt)}">${fmtAgo(u.createdAt)}</td>

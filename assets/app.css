@@ -1040,6 +1040,15 @@ button.tag.tone-upsc.on { color: #ffdf6b; }
 .tag-bar { margin-bottom: 16px; }
 .tag-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; color: var(--text-2); font-size: 14px; }
 .tag-tools > span { margin-right: 6px; }
+.tag-pair { display: inline-flex; }
+.tag-pair .tag { border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: 7px; }
+.tag-pair .tag:hover, .tag-pair .tag:active { transform: none; }
+.tag-x { --tc: #475569; --ts: #eef2f7; width: 32px; min-height: 34px; padding: 0; border: 0; border-left: 1px solid rgba(255, 255, 255, .75); border-radius: 0 7px 7px 0; background: var(--ts); color: var(--tc); font: 600 19px/1 var(--font); cursor: pointer; }
+.tag-x.tone-0 { --tc: #0b5d6b; --ts: #dcf1f4; } .tag-x.tone-1 { --tc: #8a3412; --ts: #fdebdd; } .tag-x.tone-2 { --tc: #3f5a12; --ts: #ebf4d8; }
+.tag-x.tone-3 { --tc: #9b1c4b; --ts: #fce5ee; } .tag-x.tone-4 { --tc: #1f479c; --ts: #e2ebfd; } .tag-x.tone-5 { --tc: #6b4a06; --ts: #faf0cf; }
+.tag-x.tone-upsc { --tc: #12443d; --ts: #ffdf6b; } .tag-x.tone-uppsc { --tc: #123f7a; --ts: #cfe6ee; } .tag-x.tone-pgt { --tc: #7a2616; --ts: #f8e0b0; }
+.tag-x:hover { background: var(--bad); color: #fff; }
+.tag-x:focus-visible { outline: 3px solid rgba(43, 79, 199, .4); outline-offset: 2px; }
 .tag-cell { min-width: 130px; max-width: 320px; }
 .tag-new + .help { margin-top: 8px; font-size: 13.5px; color: var(--text-2); }
 .tag-new { display: flex; gap: 8px; margin-top: 12px; }

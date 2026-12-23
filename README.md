@@ -17,7 +17,7 @@ A private online test portal: students sign up, the admin approves them, and eac
 
 ## Tags and home screens
 
-- A student can have several tags. On **Students**, tap a tag to filter, tap **+** to change a student's tags, and use **+ New tag** to tag many students at once. A selected tag can be renamed or deleted.
+- A student can have several tags. On **Students**, tap a tag to filter, tap the **×** on it to take it from that student, tap **+** to change a student's tags, and use **+ New tag** to tag many students at once. A selected tag can be renamed or deleted.
 - Tags starting with `UPSC`, `UPPSC` (or `UPPCS`) and `PGT` open their own home screen (`js/looks.js`). Everyone else keeps the normal one.
 - With several of these tags the first one opens, and a switch at the top changes the screen. The choice is remembered on the device. All tests are listed on every screen; daily duty is separate for each.
 - Exam dates are `EXAM_DATES` in `js/config.js`; update them every year. Without a date the countdown says "Exam date awaited".
