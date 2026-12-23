@@ -130,6 +130,7 @@ function check(op, path, next) {
     }
     return;
   }
+  if (p[0] === 'settings') { if (op === 'write' ? !isAdmin() : !approved()) throw err('permission-denied'); return; }
   if (p[0] === 'exams') {
     const exam = getRaw(`exams/${p[1]}`);
     const sees = exam && approved() && (exam.visibleTo || []).includes(u.uid);
@@ -299,6 +300,7 @@ export async function signOut() { await delay(); localStorage.removeItem(LS_AUTH
 // test hooks
 window.__fake = {
   dump: () => data,
+  setTheme(id) { data['settings/site'] = encode({ upscTheme: id }); persist(); notify(); },
   setUser(uid, fields) {
     data[`users/${uid}`] = encode({ ...getRaw(`users/${uid}`), ...fields });
     persist(); notify();

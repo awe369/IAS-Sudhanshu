@@ -1,10 +1,13 @@
 import { session, onSession } from '../session.js';
-import { watchMyExams, getAttempt, examPhase, attemptDeadline } from '../db.js';
+import { watchMyExams, getAttempt, examPhase, attemptDeadline, watchSettings } from '../db.js';
 import {
   html, setHTML, $$, now, fmtDateTime, fmtDuration, fmtCountdown, friendlyError, logError, plural, fmtMarking, readJSON, writeJSON,
 } from '../util.js';
-import { looksFor, pickLook } from '../looks.js';
+import { looksFor, pickLook, indiaDay } from '../looks.js';
+import { pickTheme, OLD_HOME } from '../themes.js';
 import { mountExamHome } from './exam-home.js';
+import { mountThemeHome } from './theme-home.js';
+import { setBodyLook } from './body-look.js';
 
 export async function renderDashboard(root) {
   const uid = session.user.uid;
@@ -13,14 +16,14 @@ export async function renderDashboard(root) {
   const lookKey = `portal.look.${uid}`;
   let looks = looksFor(session.profile?.tags);
   let look = pickLook(looks, readJSON(lookKey));
+  // The admin picks the UPSC theme; the last one seen opens at once, a change arrives live.
+  const THEME_KEY = 'portal.theme.upsc';
+  let theme = pickTheme(readJSON(THEME_KEY));
   let home = null; // mounted exam home
-  const setLook = (id) => { look = id; home = null; syncLook(); };
-  function syncLook() {
-    const b = document.body.classList;
-    [...b].filter((c) => c.startsWith('look')).forEach((c) => b.remove(c));
-    if (look) b.add('look', `look-${look}`);
-    b.toggle('ivory', !look);
-  }
+  const unmount = () => { home?.destroy?.(); home = null; };
+  const setLook = (id) => { look = id; unmount(); syncLook(); };
+  const themed = () => look === 'upsc' && theme !== OLD_HOME;
+  const syncLook = () => setBodyLook(look, themed() ? theme : '');
   syncLook();
   let exams = null;
   let error = null;
@@ -34,8 +37,17 @@ export async function renderDashboard(root) {
     }));
   }
 
+  let settled = null; // resolves with the first answer about the theme
+  const themeReady = new Promise((r) => { settled = r; });
+  const offTheme = watchSettings((s) => {
+    const next = pickTheme(s.upscTheme);
+    writeJSON(THEME_KEY, next);
+    if (next !== theme) { theme = next; if (look === 'upsc') { unmount(); syncLook(); draw(); } }
+    settled();
+  }, () => settled()); // rules not published yet: stay on the default theme
+
   const unsub = watchMyExams(uid, async (list) => {
-    await loadAttempts(list);
+    await Promise.all([loadAttempts(list), Promise.race([themeReady, new Promise((r) => { setTimeout(r, 1500); })])]);
     exams = list;
     error = null;
     draw();
@@ -87,7 +99,7 @@ export async function renderDashboard(root) {
 
   function draw() {
     if (error && !exams) {
-      home = null;
+      unmount();
       setHTML(root, html`<div class="container"><div class="alert bad">${friendlyError(error)}</div></div>`);
       return;
     }
@@ -97,10 +109,11 @@ export async function renderDashboard(root) {
     const past = decorated.filter((x) => x.st.done).sort((a, b) => b.e.startAt - a.e.startAt);
     const liveCount = active.filter((x) => x.st.phase === 'live').length;
     if (look) {
-      home ||= mountExamHome(root, {
-        lookId: look, looks, uid, name: session.profile?.name || '',
+      const opts = {
+        looks, uid, name: session.profile?.name || '',
         onLook: (id) => { writeJSON(lookKey, id); setLook(id); draw(); $$('[data-look]', root).find((x) => x.dataset.look === id)?.focus(); },
-      });
+      };
+      home ||= themed() ? mountThemeHome(root, { themeId: theme, ...opts }) : mountExamHome(root, { lookId: look, ...opts });
       home.update({ active, past, tab, setTab: (t) => { tab = t; draw(); } });
       return;
     }
@@ -140,6 +153,7 @@ export async function renderDashboard(root) {
   let lastPhaseSig = '';
   const tick = setInterval(() => {
     if (!exams) return;
+    if (home?.day && home.day !== indiaDay(now())) { unmount(); draw(); return; } // midnight: one day less
     const sig = exams.map((e) => examPhase(e)).join();
     if (sig !== lastPhaseSig) {
       const changed = lastPhaseSig !== '';
@@ -159,7 +173,7 @@ export async function renderDashboard(root) {
     draw();
   });
 
-  return () => { unsub(); offSession(); clearInterval(tick); look = ''; syncLook(); document.body.classList.remove('ivory'); };
+  return () => { unsub(); offTheme(); offSession(); clearInterval(tick); unmount(); setBodyLook(null); };
 }
 
 function greeting() {

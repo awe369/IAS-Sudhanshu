@@ -20,6 +20,7 @@ import { renderResult } from './views/result.js';
 import { renderAdminHome, renderAdminUsers } from './views/admin-users.js';
 import { renderAdminExams } from './views/admin-exams.js';
 import { renderExamEditor } from './views/admin-editor.js';
+import { renderAdminThemes, renderThemePreview } from './views/admin-themes.js';
 import { renderExamMonitor } from './views/admin-monitor.js';
 
 const app = document.getElementById('app');
@@ -41,6 +42,8 @@ const ROUTES = [
   { path: '/admin/exams/new', access: 'admin', view: renderExamEditor, nav: 'exams' },
   { path: '/admin/exams/:id/edit', access: 'admin', view: renderExamEditor, nav: 'exams' },
   { path: '/admin/exams/:id', access: 'admin', view: renderExamMonitor, nav: 'exams' },
+  { path: '/admin/themes', access: 'admin', view: renderAdminThemes, nav: 'themes' },
+  { path: '/admin/themes/:id', access: 'admin', view: renderThemePreview, nav: 'themes' },
   { path: '/admin/preview/:id', access: 'admin', view: (root, p) => renderRunner(root, { ...p, preview: true }), fullscreen: true },
 ];
 
@@ -144,6 +147,7 @@ function renderTopbar(active) {
     links.push(['admin', '#/admin', 'Overview']);
     links.push(['exams', '#/admin/exams', 'Tests']);
     links.push(['users', '#/admin/users', 'Students', pendingCount]);
+    links.push(['themes', '#/admin/themes', 'Themes']);
     links.push(['dashboard', '#/dashboard', 'My tests']);
     links.push(['progress', '#/progress', 'My progress']);
   } else if (approved) {

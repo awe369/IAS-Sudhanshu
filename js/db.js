@@ -3,6 +3,7 @@
 //
 //  users/{uid}                         profile + approval status
 //  users/{uid}/study/mistakes          revision progress of the mistake notebook
+//  settings/site                       theme of the UPSC home screen
 //  exams/{examId}                      test settings, schedule, who can see it
 //  exams/{examId}/content/questions    online questions (no answers)
 //  exams/{examId}/content/paper        PDF info (upload or Drive link)
@@ -463,6 +464,11 @@ export async function getNotebook(uid) {
 }
 export const createNotebook = (uid, items) => setDoc(notebookRef(uid), { items, updatedAt: serverTimestamp() });
 export const saveNotebookItem = (uid, id, state) => updateDoc(notebookRef(uid), { [`items.${id}`]: state, updatedAt: serverTimestamp() });
+
+// ── site settings ────────────────────────────────────────────────────────────
+const settingsRef = () => doc(db, 'settings', 'site');
+export const watchSettings = (cb, onErr) => onSnapshot(settingsRef(), (s) => cb(s.data() || {}), (e) => { logError('settings', e); onErr?.(e); });
+export const saveSettings = (patch) => setDoc(settingsRef(), { ...patch, updatedAt: serverTimestamp() }, { merge: true });
 
 // ── deletion ─────────────────────────────────────────────────────────────────
 export async function deleteExamDeep(exam) {

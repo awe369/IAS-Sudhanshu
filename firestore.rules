@@ -178,6 +178,12 @@ service cloud.firestore {
       }
     }
 
+    // ── site settings (theme of the UPSC home screen) ────────────────────────
+    match /settings/site {
+      allow read: if isAdmin() || isApproved();
+      allow create, update: if isAdmin();
+    }
+
     // Everything else (including the old v1 portal data) is closed.
     match /{document=**} {
       allow read, write: if false;

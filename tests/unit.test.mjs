@@ -414,6 +414,31 @@ test('upsc: countdown uses the Indian calendar day and moves to the next exam', 
   assert.equal(upsc.nextExam(at('2027-09-01T05:00:00Z'), EXAM_DATES.upsc), null);
 });
 
+const themes = await import('../js/themes.js');
+test('themes: 15 of them, unknown ids fall back to the default', () => {
+  assert.equal(themes.THEMES.length, 15);
+  assert.equal(new Set(themes.THEMES.map((t) => t.id)).size, 15);
+  assert.equal(themes.themeNo('dots'), 8);
+  assert.equal(themes.pickTheme(undefined), 'dots');
+  assert.equal(themes.pickTheme('nope'), 'dots');
+  assert.equal(themes.pickTheme('sand'), 'sand');
+  assert.equal(themes.pickTheme('hill'), 'hill');
+});
+
+test('themes: countdown for count, D-Day and no date', () => {
+  const at = (s) => themes.countdown(Date.parse(s), upsc.LOOKS.upsc);
+  const c = at('2026-12-24T12:00:00+05:30');
+  assert.deepEqual([c.kind, c.big, c.gone, c.span, c.sundays, c.weeks], ['count', 150, 215, 365, 21, 22]);
+  assert.equal(at('2027-05-16T12:00:00+05:30').sundays, 1); // today is a Sunday, exam day is not counted
+  const d = at('2027-05-23T07:00:00+05:30');
+  assert.deepEqual([d.kind, d.big, d.days, d.gone, d.span], ['dday', 'D-Day', 0, 365, 365]);
+  const m = at('2027-05-24T00:10:00+05:30');
+  assert.deepEqual([m.short, m.gone, m.days, m.span], ['Mains', 1, 88, 89]); // counted from Prelims
+  assert.equal(at('2027-09-01T12:00:00+05:30').kind, 'rest');
+  assert.deepEqual(themes.clockParts(-5), { d: 0, h: 0, m: 0, s: 0 });
+  assert.deepEqual(themes.clockParts((86400 + 3600 + 61) * 1000), { d: 1, h: 1, m: 1, s: 1 });
+});
+
 test('upsc: duty streak needs 3 ticks a day; an unfinished today does not break it', () => {
   const d = { '2026-12-30': ['a', 'b', 'c'], '2026-12-31': ['a', 'b', 'c'], '2027-01-01': ['a'] };
   assert.equal(upsc.dutyStreak(d, '2027-01-01'), 2);

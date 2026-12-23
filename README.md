@@ -23,6 +23,10 @@ A private online test portal: students sign up, the admin approves them, and eac
 - Exam dates are `EXAM_DATES` in `js/config.js`; update them every year. Without a date the countdown says "Exam date awaited".
 - Tags are stored as `tags` on `users/{uid}`. Old `group` values are read as a tag, so nothing has to be migrated.
 
+### Themes of the UPSC home screen
+
+**Themes** in the admin menu lists 15 home screens for students with a UPSC tag (`js/themes.js`). **Preview** opens one with sample tests, today or on D-Day; **Use this theme** changes it for every UPSC student at once. The choice is stored in `settings/site`, so the current `firestore.rules` must be published. Until then, and until one is chosen, everyone sees “Din ke dots”. The earlier hill road screen can be picked at the bottom of the page.
+
 ### Tests that follow a tag
 
 Tap a tag in the test editor and students who get that tag later receive the test too, until it ends. Students you untick stay out, and removing a tag does not take a test away. The adding is done by the admin's browser: at once when the admin tags someone, otherwise when the admin next opens the portal.
@@ -81,6 +85,7 @@ Uploaded PDFs are stored inside Firestore in ~900 KB pieces (max 20 MB), so the 
 ```
 index.html            app shell
 assets/app.css        design system
+assets/themes.css     UPSC home themes (pictures for the admin in assets/themes/)
 js/config.js          admin e-mail, Firebase config, presets
 js/firebase.js        the only file that imports the Firebase SDK
 js/db.js              all reads/writes
