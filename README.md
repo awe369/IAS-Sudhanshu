@@ -25,7 +25,7 @@ A private online test portal: students sign up, the admin approves them, and eac
 
 ### Themes of the UPSC home screen
 
-**Themes** in the admin menu lists 15 home screens for students with a UPSC tag (`js/themes.js`). **Preview** opens one with sample tests, today or on D-Day; **Use this theme** changes it for every UPSC student at once. The choice is stored in `settings/site`, so the current `firestore.rules` must be published. Until then, and until one is chosen, everyone sees “Din ke dots”. The earlier hill road screen can be picked at the bottom of the page.
+**Themes** in the admin menu lists 15 home screens for students with a UPSC tag (`js/themes.js`). **Preview** opens one with sample tests, today or on D-Day; **Use this theme** changes it for every UPSC student at once. The choice is stored in `settings/site`, so the current `firestore.rules` must be published. Until then, and until one is chosen, everyone sees the first, plain cream home screen with a countdown on it. That one and the hill road can also be picked at the bottom of the page.
 
 ### Tests that follow a tag
 

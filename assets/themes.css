@@ -208,6 +208,6 @@ body.th-doors { --up-bg: #fff2e4; --up-bar: #fff2e4; --up-card: #fbdcc9; --up-li
 .tc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 20px; }
 .tc { background: #fff; border: 1px solid var(--border, #dfe3ee); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; } .tc.on { box-shadow: 0 0 0 3px var(--brand); border-color: transparent; }
 .tc-pic img { display: block; width: 100%; height: auto; aspect-ratio: 640 / 420; object-fit: cover; background: #e9ecf4; } .tc-body { padding: 16px 18px 4px; flex: 1; } .tc-body h2 { font-size: 18px; margin: 0 0 4px; } .tc-body p { margin: 4px 0 0; font-size: 14.5px; } .tc-act { display: flex; align-items: center; gap: 8px; padding: 12px 18px 18px; } .tc-now { font-weight: 700; color: var(--brand); padding: 8px 0; }
-.tc-old { margin-top: 28px; max-width: 560px; }
+.tc-old { margin-top: 28px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 20px; }
 .tc-bar { position: sticky; bottom: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; justify-content: center; padding: 12px 16px; background: #fff; color: #14203c; border-top: 1px solid #dfe3ee; box-shadow: 0 -8px 24px -12px #0004; } .tc-bar strong { margin-right: auto; }
 @media (max-width: 700px) { .tc-bar strong { order: -1; width: 100%; } }

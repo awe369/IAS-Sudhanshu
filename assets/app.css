@@ -902,6 +902,17 @@ body.ivory footer.site-footer { background: var(--iv-paper); border-top-color: v
 .iv-hero.hero-band .iv-eyebrow { color: var(--iv-red); margin: 0 0 14px; }
 .iv-hero.hero-band .iv-lede { color: var(--iv-ink-2); margin-top: 18px; }
 
+/* Countdown of the UPSC version */
+.iv-count { display: flex; align-items: center; gap: 28px; margin-top: 44px; padding: 26px 0 22px; border-top: 3px solid var(--iv-ink); border-bottom: 1px solid var(--iv-ink); }
+.iv-count > b { font-family: var(--iv-serif); font-weight: 500; font-size: clamp(92px, 15vw, 168px); line-height: .8; padding-top: .13em; margin-left: -.05em; letter-spacing: -.045em; color: var(--iv-red); font-variant-numeric: lining-nums; }
+.iv-count > b.dday, .iv-count > b.word { font-size: clamp(64px, 12vw, 140px); line-height: 1; padding-top: 0; margin-left: 0; }
+.iv-count strong { display: block; font-family: var(--iv-serif); font-weight: 500; font-size: clamp(26px, 3.4vw, 40px); line-height: 1.1; }
+.iv-count span { display: block; margin-top: 8px; color: var(--iv-ink-2); font-size: 16px; }
+body.ivory { --up-card: var(--iv-paper-2); --up-line: var(--iv-rule); --up-soft: var(--iv-ink-2); --up-text: var(--iv-ink); --up-accent: var(--iv-ink); --up-on: var(--iv-paper); --up-sign: var(--font); }
+body.ivory .up-switch button { font-size: 15px; }
+@media (max-width: 760px) { .iv-count { gap: 18px; margin-top: 30px; padding: 20px 0 18px; } .iv-count span { font-size: 15px; } }
+@media (max-width: 420px) { .iv-count:has(.dday, .word) { flex-direction: column; align-items: flex-start; gap: 10px; } }
+
 /* ── Bright look: exam hall (body.bright is set only while the test page is open) ── */
 body.bright {
   --bg: #f4f1ff; --surface: #fff; --surface-2: #f7f5ff; --border: #e3defa; --border-strong: #d7d0fb;

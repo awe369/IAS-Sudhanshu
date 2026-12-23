@@ -3,8 +3,8 @@ import { watchMyExams, getAttempt, examPhase, attemptDeadline, watchSettings } f
 import {
   html, setHTML, $$, now, fmtDateTime, fmtDuration, fmtCountdown, friendlyError, logError, plural, fmtMarking, readJSON, writeJSON,
 } from '../util.js';
-import { looksFor, pickLook, indiaDay } from '../looks.js';
-import { pickTheme, OLD_HOME } from '../themes.js';
+import { LOOKS, looksFor, pickLook, indiaDay } from '../looks.js';
+import { pickTheme, classicById, countdown } from '../themes.js';
 import { mountExamHome } from './exam-home.js';
 import { mountThemeHome } from './theme-home.js';
 import { setBodyLook } from './body-look.js';
@@ -22,13 +22,15 @@ export async function renderDashboard(root) {
   let home = null; // mounted exam home
   const unmount = () => { home?.destroy?.(); home = null; };
   const setLook = (id) => { look = id; unmount(); syncLook(); };
-  const themed = () => look === 'upsc' && theme !== OLD_HOME;
-  const syncLook = () => setBodyLook(look, themed() ? theme : '');
+  const themed = () => look === 'upsc' && !classicById(theme);
+  const plain = () => !look || (look === 'upsc' && theme === 'ivory'); // the Ivory home, with a countdown for UPSC
+  const syncLook = () => setBodyLook(plain() ? '' : look, themed() ? theme : '');
   syncLook();
   let exams = null;
   let error = null;
   const attempts = new Map(); // examId → attempt | null
   let tab = 'active';
+  let plainDay = ''; // day the Ivory home was drawn
 
   async function loadAttempts(list) {
     await Promise.all(list.map(async (e) => {
@@ -108,19 +110,18 @@ export async function renderDashboard(root) {
     const active = decorated.filter((x) => !x.st.done).sort((a, b) => a.e.startAt - b.e.startAt);
     const past = decorated.filter((x) => x.st.done).sort((a, b) => b.e.startAt - a.e.startAt);
     const liveCount = active.filter((x) => x.st.phase === 'live').length;
-    if (look) {
-      const opts = {
-        looks, uid, name: session.profile?.name || '',
-        onLook: (id) => { writeJSON(lookKey, id); setLook(id); draw(); $$('[data-look]', root).find((x) => x.dataset.look === id)?.focus(); },
-      };
+    const onLook = (id) => { writeJSON(lookKey, id); setLook(id); draw(); $$('[data-look]', root).find((x) => x.dataset.look === id)?.focus(); };
+    if (!plain()) {
+      const opts = { looks, uid, name: session.profile?.name || '', onLook };
       home ||= themed() ? mountThemeHome(root, { themeId: theme, ...opts }) : mountExamHome(root, { lookId: look, ...opts });
       home.update({ active, past, tab, setTab: (t) => { tab = t; draw(); } });
       return;
     }
     const list = tab === 'active' ? active : past;
     const first = (session.profile?.name || '').split(' ')[0];
+    plainDay = indiaDay(now());
 
-    setHTML(root, html`
+    setHTML(root, html`${look && looks.length > 1 ? lookSwitch(looks, look) : ''}
       <div class="container iv-dash">
         <section class="hero-band iv-hero">
           <div class="iv-hero-text">
@@ -136,6 +137,7 @@ export async function renderDashboard(root) {
             <div><b>${past.length}</b><span>Completed</span></div>
           </div>
         </section>
+        ${look ? countdownBand(countdown(now(), LOOKS[look])) : ''}
         <div class="iv-tabs" role="tablist">
           <button class="${tab === 'active' ? 'active' : ''}" data-tab="active">Live &amp; upcoming (${active.length})</button>
           <button class="${tab === 'past' ? 'active' : ''}" data-tab="past">Completed (${past.length})</button>
@@ -147,13 +149,15 @@ export async function renderDashboard(root) {
           </div>`}
       </div>`);
     $$('[data-tab]', root).forEach((b) => { b.onclick = () => { tab = b.dataset.tab; draw(); }; });
+    $$('[data-look]', root).forEach((b) => { b.onclick = () => { if (b.dataset.look !== look) onLook(b.dataset.look); }; });
   }
 
   // live countdowns; full redraw when a test changes phase
   let lastPhaseSig = '';
   const tick = setInterval(() => {
     if (!exams) return;
-    if (home?.day && home.day !== indiaDay(now())) { unmount(); draw(); return; } // midnight: one day less
+    const drawnDay = plain() ? plainDay : home?.day;
+    if (drawnDay && drawnDay !== indiaDay(now())) { unmount(); draw(); return; } // midnight: one day less
     const sig = exams.map((e) => examPhase(e)).join();
     if (sig !== lastPhaseSig) {
       const changed = lastPhaseSig !== '';
@@ -174,6 +178,18 @@ export async function renderDashboard(root) {
   });
 
   return () => { unsub(); offTheme(); offSession(); clearInterval(tick); unmount(); setBodyLook(null); };
+}
+
+function countdownBand(m) {
+  const line = m.kind === 'count' ? `${m.short} is on ${m.date}` : m.kind === 'dday' ? `${m.label} is today. Go and write it.` : m.label;
+  return html`<section class="iv-count" aria-label="Countdown">
+    ${m.kind === 'dday' ? html`<b class="dday"><i>D</i>-<i>D</i>ay</b>` : html`<b class="${m.kind === 'rest' ? 'word' : ''}">${m.big}</b>`}
+    <div><strong>${m.kind === 'count' ? (m.days === 1 ? 'day left' : 'days left') : m.small}</strong><span>${line}</span></div></section>`;
+}
+
+function lookSwitch(looks, look) {
+  return html`<div class="up-switch"><div class="up-wrap"><span id="up-switch-l">Home screen</span>
+    <div role="group" aria-labelledby="up-switch-l">${looks.map((id) => html`<button type="button" data-look="${id}" aria-pressed="${String(id === look)}">${LOOKS[id].name}</button>`)}</div></div></div>`;
 }
 
 function greeting() {

@@ -3,12 +3,12 @@ import { html, setHTML, $, $$, now, toast, friendlyError, withBusy } from '../ut
 import { watchSettings, saveSettings } from '../db.js';
 import { APP } from '../config.js';
 import { LOOKS } from '../looks.js';
-import { THEMES, OLD_HOME, pickTheme, themeById, themeNo } from '../themes.js';
+import { THEMES, CLASSIC, classicById, pickTheme, themeById, themeNo } from '../themes.js';
 import { session } from '../session.js';
 import { mountThemeHome } from './theme-home.js';
 import { setBodyLook } from './body-look.js';
 
-const nameOf = (id) => (id === OLD_HOME ? 'Hill road' : themeById(id).name);
+const nameOf = (id) => (classicById(id) || themeById(id)).name;
 const RULES = 'The theme could not be saved because the new security rules are not published yet. Paste firestore.rules in the Firebase console, publish it, and try again.';
 
 /** Saves the theme for all UPSC students. Returns true when it worked. */
@@ -36,7 +36,7 @@ export async function renderAdminThemes(root) {
       <div class="page-head"><div><h1>Themes</h1><p class="sub">Choose the home screen for students with a UPSC tag. It changes on their screens at once.</p></div></div>
       ${blocked ? html`<div class="alert warn">${RULES} Until then every UPSC student sees “${nameOf(pickTheme())}”.</div>` : ''}
       <div class="tc-grid">${THEMES.map((t, i) => card(t, i + 1))}</div>
-      <div class="tc-old">${card({ id: OLD_HOME, name: 'Hill road, the earlier home screen', text: 'The road to Mussoorie at dawn, used before these themes.' }, 0)}</div>
+      <div class="tc-old">${CLASSIC.map((t) => card(t, 0))}</div>
     </div>`);
     $$('[data-use]', root).forEach((b) => { b.onclick = () => withBusy(b, () => useTheme(b.dataset.use)); });
   };

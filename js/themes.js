@@ -4,7 +4,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import { indiaDay, nextExam } from './looks.js';
 
-export const DEFAULT_THEME = 'dots';
+export const DEFAULT_THEME = 'ivory'; // shown until the admin picks another
 const DAY = 86_400_000;
 const F = 'https://fonts.googleapis.com/css2?display=swap&family=';
 
@@ -26,12 +26,16 @@ export const THEMES = [
   { id: 'balls', name: 'Girti gendein', text: 'One ball for each day left. Pick them up and throw.', live: true },
   { id: 'doors', name: 'Gulabi darwaze', text: 'One door for each week, with D-Day behind the last.', live: true },
 ];
-/** The home screen used before themes existed. Kept as a choice below the 15. */
-export const OLD_HOME = 'hill';
+/** Home screens older than the 15 themes, drawn by the dashboard itself. */
+export const CLASSIC = [
+  { id: 'ivory', name: 'Pehla home', text: 'The first, plain cream home screen, now with the days left. Students see it until you pick another theme.' },
+  { id: 'hill', name: 'Hill road', text: 'The road to Mussoorie at dawn.' },
+];
+export const classicById = (id) => CLASSIC.find((t) => t.id === id) || null;
 
 export const themeById = (id) => THEMES.find((t) => t.id === id) || null;
 export const themeNo = (id) => THEMES.findIndex((t) => t.id === id) + 1;
-export const pickTheme = (id) => (id === OLD_HOME || themeById(id) ? id : DEFAULT_THEME);
+export const pickTheme = (id) => (classicById(id) || themeById(id) ? id : DEFAULT_THEME);
 
 const dayUTC = (iso) => Date.parse(`${iso}T00:00:00Z`);
 const longDate = (iso) => new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(dayUTC(iso)));

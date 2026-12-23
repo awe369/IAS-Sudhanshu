@@ -419,8 +419,8 @@ test('themes: 15 of them, unknown ids fall back to the default', () => {
   assert.equal(themes.THEMES.length, 15);
   assert.equal(new Set(themes.THEMES.map((t) => t.id)).size, 15);
   assert.equal(themes.themeNo('dots'), 8);
-  assert.equal(themes.pickTheme(undefined), 'dots');
-  assert.equal(themes.pickTheme('nope'), 'dots');
+  assert.equal(themes.pickTheme(undefined), 'ivory');
+  assert.equal(themes.pickTheme('nope'), 'ivory');
   assert.equal(themes.pickTheme('sand'), 'sand');
   assert.equal(themes.pickTheme('hill'), 'hill');
 });

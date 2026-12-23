@@ -273,7 +273,16 @@ Q4. Fundamental Duties were added by which amendment?
     page.fill('#f-email', 'ravi@example.com')
     page.fill('#f-pass', 'secret123')
     page.click('#submit-btn')
-    expect(page.locator('.t-dots h1')).to_be_visible()                # the default theme
+    expect(page.locator('.iv-hero h1', has_text=', Ravi')).to_be_visible()   # the default: the plain first home
+    expect(page.locator('body')).to_have_class(re.compile('ivory'))
+    expect(page.locator('.iv-count')).to_have_text(re.compile(r'\d+\s*days? left|D-Day|मसूरी'))
+    expect(page.locator('.exam-card')).to_have_count(1)
+    for w in (360, 1366):
+        page.set_viewport_size({'width': w, 'height': 860})
+        assert page.evaluate('document.documentElement.scrollWidth - innerWidth') <= 0
+        page.screenshot(path=os.path.join(args.shots, f'09-first-home-{w}.png'), full_page=True)
+    page.evaluate("window.__fake.setTheme('dots')")
+    expect(page.locator('.t-dots h1')).to_be_visible()
     expect(page.locator('.dt-dday')).to_contain_text('D-Day')
     expect(page.locator('.tt')).to_have_count(1)
     expect(page.locator('.tt.lead')).to_contain_text('UPSC Prelims Mock 01')
@@ -467,7 +476,8 @@ Q4. Fundamental Duties were added by which amendment?
     step('Admin: Themes tab, preview, D-Day, use a theme')
     page.click('#nav >> text=Themes')
     expect(page.locator('.tc-grid .tc')).to_have_count(15)
-    expect(page.locator('.tc-old .tc')).to_contain_text('In use now')
+    expect(page.locator('.tc-old .tc')).to_have_count(2)
+    expect(page.locator('.tc-old [data-theme="hill"]')).to_contain_text('In use now')
     page.wait_for_timeout(400)
     page.screenshot(path=os.path.join(args.shots, '26-themes.png'), full_page=True)
     page.locator('[data-theme="sand"]').get_by_text('Preview').click()
@@ -582,6 +592,10 @@ Q4. Fundamental Duties were added by which amendment?
         if look != 'pgt':
             page.click(f'[data-look="{look}"]')
         expect(page.locator('body')).to_have_class(re.compile(f'look-{look}'))
+        if look == 'upsc':                       # the plain home has the switch too
+            page.evaluate("window.__fake.setTheme('ivory')")
+            expect(page.locator('.iv-count')).to_be_visible()
+            expect(page.locator('[data-look="upsc"]')).to_have_attribute('aria-pressed', 'true')
         for w in (360, 390, 768, 1024, 1366):
             page.set_viewport_size({'width': w, 'height': 860})
             over = page.evaluate('document.documentElement.scrollWidth - innerWidth')
