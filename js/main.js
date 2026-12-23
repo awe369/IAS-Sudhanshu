@@ -9,6 +9,7 @@ import {
 import {
   html, setHTML, $, toast, friendlyError, logError, setClockOffset, initials, store,
 } from './util.js';
+import { tagLabel } from './tags.js';
 import { renderLogin, takePendingName, renderAccountStatus } from './views/auth.js';
 import { renderDashboard } from './views/dashboard.js';
 import { renderProgress } from './views/progress.js';
@@ -157,6 +158,7 @@ function renderTopbar(active) {
           <div style="font-weight:700">${name}</div>
           <div class="email">${user.email}</div>
           <div class="mt-1">${isAdmin ? html`<span class="badge info">Admin</span>` : statusBadge(profile?.status)}</div>
+          ${profile?.tags?.length ? html`<div class="tag-row mt-1">${profile.tags.map(tagLabel)}</div>` : ''}
         </div>
         <button id="signout-btn" role="menuitem">Sign out</button>
       </div>

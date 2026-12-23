@@ -17,6 +17,7 @@ import {
 } from './firebase.js';
 import { PDF_CHUNK_BYTES, ADMIN_EMAILS } from './config.js';
 import { toMillis, now, logError } from './util.js';
+import { normTags } from './tags.js';
 
 const userRef = (uid) => doc(db, 'users', uid);
 const examRef = (id) => doc(db, 'exams', id);
@@ -37,7 +38,7 @@ function normUser(snap) {
     email: d.email || '',
     photoURL: d.photoURL || '',
     status: d.status || 'pending',
-    group: d.group || '',
+    tags: normTags(Array.isArray(d.tags) ? d.tags : [d.group]), // older profiles only have `group`
     provider: d.provider || '',
     createdAt: toMillis(d.createdAt),
     lastSeenAt: toMillis(d.lastSeenAt),

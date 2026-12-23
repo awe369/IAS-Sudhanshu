@@ -18,6 +18,7 @@ import {
   html, setHTML, $, $$, on, toast, modal, confirmDialog, friendlyError, logError, now,
   toLocalInput, fromLocalInput, fmtDateTime, fmtBytes, plural, initials, downloadText,
 } from '../util.js';
+import { tagStats, hasTag, tagTone, tagLabel } from '../tags.js';
 
 const SAMPLE = `Section: Polity
 Q1. Consider the following statements:
@@ -698,18 +699,19 @@ export async function renderExamEditor(root, params, ctx) {
   function drawPeople() {
     const box = $('#people', root);
     const pool = users.filter((u) => u.status === 'approved');
-    const groups = [...new Set(pool.map((u) => u.group).filter(Boolean))].sort();
+    const groups = tagStats(pool).map((t) => t.name);
+    if (userGroup && !hasTag(groups, userGroup)) userGroup = '';
     const q = userSearch.toLowerCase();
     const inPool = (id) => pool.some((u) => u.uid === id);
     const selCount = pool.filter((u) => f.allowed.has(u.uid)).length;
-    const shown = pool.filter((u) => (!userGroup || u.group === userGroup)
+    const shown = pool.filter((u) => (!userGroup || hasTag(u.tags, userGroup))
       && (userView === 'all' || (userView === 'selected') === f.allowed.has(u.uid))
       && (!q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)));
     const unknown = [...f.allowed].filter((id) => !inPool(id));
     const hadFocus = document.activeElement?.id === 'p-search';
     const prevScroll = $('.user-pick', box)?.scrollTop || 0;
     const pct = pool.length ? Math.round((selCount / pool.length) * 100) : 0;
-    const gStat = (g) => { const m = pool.filter((u) => u.group === g); const n = m.filter((u) => f.allowed.has(u.uid)).length; return { total: m.length, n }; };
+    const gStat = (g) => { const m = pool.filter((u) => hasTag(u.tags, g)); const n = m.filter((u) => f.allowed.has(u.uid)).length; return { total: m.length, n }; };
     setHTML(box, html`
       <div class="pick-summary">
         <div class="grow">
@@ -719,19 +721,19 @@ export async function renderExamEditor(root, params, ctx) {
         </div>
         <div class="row"><button type="button" class="btn secondary sm" id="p-all">Select ${userGroup ? `all in “${userGroup}”` : userView !== 'all' || q ? 'all shown' : 'everyone'}</button><button type="button" class="btn ghost sm" id="p-none">Clear</button></div>
       </div>
-      ${groups.length ? html`<div class="group-cards">${groups.map((g) => { const st = gStat(g); const full = st.n === st.total; const part = st.n > 0 && !full;
-        return html`<button type="button" class="group-card ${full ? 'full' : part ? 'part' : ''}" data-gtoggle="${g}" title="${full ? 'Remove' : 'Add'} the whole group">
+      ${groups.length ? html`<p class="small muted-strong" style="margin-bottom:8px">Tap a tag to add or remove everyone who has it</p><div class="group-cards">${groups.map((g) => { const st = gStat(g); const full = st.n === st.total; const part = st.n > 0 && !full;
+        return html`<button type="button" class="group-card ${tagTone(g)} ${full ? 'full' : part ? 'part' : ''}" data-gtoggle="${g}" title="${full ? 'Remove' : 'Add'} everyone with this tag">
           <span class="g-ic">${full ? '✓' : part ? '–' : '＋'}</span><span class="g-name">${g}</span><span class="g-n">${st.n}/${st.total}</span></button>`; })}</div>` : ''}
       <div class="toolbar">
         <input class="input" id="p-search" type="search" placeholder="Search name or email" value="${userSearch}">
-        ${groups.length ? html`<div class="chips"><button type="button" class="chip ${!userGroup ? 'active' : ''}" data-pg="">All groups</button>${groups.map((g) => html`<button type="button" class="chip ${userGroup === g ? 'active' : ''}" data-pg="${g}">${g}</button>`)}</div>` : ''}
+        ${groups.length ? html`<div class="chips"><button type="button" class="chip ${!userGroup ? 'active' : ''}" data-pg="">All tags</button>${groups.map((g) => html`<button type="button" class="chip ${userGroup === g ? 'active' : ''}" data-pg="${g}">${g}</button>`)}</div>` : ''}
         <div class="seg">${[['all', 'All'], ['selected', 'Selected'], ['not', 'Not selected']].map(([v, l]) => html`<button type="button" class="${userView === v ? 'active' : ''}" data-pv2="${v}">${l}</button>`)}</div>
       </div>
       ${pool.length ? html`<div class="user-pick">${shown.map((u) => html`
           <label class="${f.allowed.has(u.uid) ? 'on' : ''}"><input type="checkbox" data-pu="${u.uid}" ${f.allowed.has(u.uid) ? 'checked' : ''}>
             <span class="avatar">${initials(u.name)}</span>
             <span class="grow" style="min-width:0"><span style="font-weight:600">${u.name}</span>${isAdminEmail(u.email) ? html` <span class="badge info">You</span>` : ''}<br><span class="small muted">${u.email}</span></span>
-            ${u.group ? html`<span class="badge violet">${u.group}</span>` : ''}
+            ${u.tags.map(tagLabel)}
           </label>`)}${shown.length ? '' : html`<div class="empty small">No student matches.</div>`}</div>`
         : html`<div class="alert info">No approved students yet. Approve sign-up requests on the <a href="#/admin/users">Students</a> page — you can save this test as a draft meanwhile.</div>`}
       ${unknown.length ? html`<p class="small muted mt-2">${plural(unknown.length, 'selected account is', 'selected accounts are')} no longer approved and will not see the test.</p>` : ''}`);
@@ -743,7 +745,7 @@ export async function renderExamEditor(root, params, ctx) {
     $$('[data-pv2]', box).forEach((b) => { b.onclick = () => { userView = b.dataset.pv2; drawPeople(); }; });
     $$('[data-gtoggle]', box).forEach((b) => {
       b.onclick = () => {
-        const members = pool.filter((u) => u.group === b.dataset.gtoggle);
+        const members = pool.filter((u) => hasTag(u.tags, b.dataset.gtoggle));
         const all = members.every((u) => f.allowed.has(u.uid));
         members.forEach((u) => (all ? f.allowed.delete(u.uid) : f.allowed.add(u.uid)));
         dirty = true; drawPeople();

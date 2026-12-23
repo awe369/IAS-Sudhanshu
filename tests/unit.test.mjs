@@ -373,3 +373,42 @@ test('adoptRemote keeps answers edited on this device and handles clears', async
   assert.equal(mine[2], 'a');
   assert.deepEqual(diffAnswers(base, mine), { 0: 'c' });
 });
+
+// ── tags ─────────────────────────────────────────────────────────────────────
+const tags = await import('../js/tags.js');
+const upsc = await import('../js/upsc.js');
+
+test('tags: cleaned, de-duplicated without case, first one mirrored to group', () => {
+  assert.deepEqual(tags.tagPatch(['  UPSC  ', 'upsc', '', 'Bhaiya,  batch']), { tags: ['UPSC', 'Bhaiya batch'], group: 'UPSC' });
+  assert.deepEqual(tags.tagPatch([]), { tags: [], group: '' });
+  assert.deepEqual(tags.renameTag(['UPSC', 'PGT'], 'pgt', 'upsc'), ['UPSC']);
+  assert.deepEqual(tags.withoutTag(['UPSC', 'PGT'], 'upsc'), ['PGT']);
+});
+
+test('tags: UPSC look is given to UPSC tags only', () => {
+  for (const t of ['UPSC', 'upsc', 'UPSC 2027', 'UPSC-Prelims']) assert.equal(tags.isUpsc([t]), true, t);
+  for (const t of ['UPPSC', 'PGT', 'UPSCA', 'non UPSC']) assert.equal(tags.isUpsc([t]), false, t);
+  assert.equal(tags.isUpsc(undefined), false);
+});
+
+test('tags: counts per tag', () => {
+  assert.deepEqual(tags.tagStats([{ tags: ['UPSC', 'PGT'] }, { tags: ['upsc'] }, { tags: [] }]),
+    [{ name: 'PGT', count: 1 }, { name: 'UPSC', count: 2 }]);
+});
+
+test('upsc: countdown uses the Indian calendar day and moves to the next exam', () => {
+  const at = (s) => Date.parse(s);
+  assert.deepEqual([upsc.nextExam(at('2026-12-23T10:00:00Z')).id, upsc.nextExam(at('2026-12-23T10:00:00Z')).days], ['prelims', 151]);
+  assert.equal(upsc.nextExam(at('2026-12-23T19:00:00Z')).days, 150); // already the 24th in India
+  assert.equal(upsc.nextExam(at('2027-05-23T05:00:00Z')).days, 0);
+  assert.equal(upsc.nextExam(at('2027-05-24T05:00:00Z')).id, 'mains');
+  assert.equal(upsc.nextExam(at('2027-09-01T05:00:00Z')), null);
+});
+
+test('upsc: duty streak needs 3 ticks a day; an unfinished today does not break it', () => {
+  const d = { '2026-12-30': ['a', 'b', 'c'], '2026-12-31': ['a', 'b', 'c'], '2027-01-01': ['a'] };
+  assert.equal(upsc.dutyStreak(d, '2027-01-01'), 2);
+  assert.equal(upsc.dutyStreak(d, '2027-01-02'), 0);
+  assert.equal(upsc.dutyStreak({ ...d, '2027-01-01': ['a', 'b', 'c'] }, '2027-01-01'), 3);
+  assert.equal(upsc.dutyHistory(d, '2027-01-01').length, 14);
+});

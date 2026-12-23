@@ -129,7 +129,7 @@ export async function renderExamMonitor(root, { id }) {
       }
       const sc = a && key?.answers?.length ? scoreAttempt(a.answers, key.answers, exam.marksCorrect, exam.marksWrong) : null;
       return {
-        uid, name, email: u?.email || '', group: u?.group || '', assigned: exam.allowedUids.includes(uid), attempt: a, state,
+        uid, name, email: u?.email || '', tags: (u?.tags || []).join(', '), assigned: exam.allowedUids.includes(uid), attempt: a, state,
         answered: a ? Object.keys(a.answers).length : 0, ...(sc || {}), hasScore: !!sc,
       };
     }).sort((x, y) => (y.hasScore ? y.score : -1e9) - (x.hasScore ? x.score : -1e9) || x.name.localeCompare(y.name));
@@ -204,7 +204,7 @@ export async function renderExamMonitor(root, { id }) {
             <thead><tr><th>Student</th><th>Status</th><th class="num">Answered</th><th class="num">Score</th><th class="num">✓ / ✗</th><th class="num" title="Times the student left the test window">Tab switches</th><th>Last saved</th><th class="num"></th></tr></thead>
             <tbody>${rows.map((r) => html`
               <tr>
-                <td><div class="person"><span class="avatar">${initials(r.name)}</span><div style="min-width:0"><div class="n">${r.name}${!r.assigned ? html` <span class="badge warn" title="Removed from this test after attempting">removed</span>` : ''}</div><div class="e">${r.email}${r.group ? ` · ${r.group}` : ''}</div></div></div></td>
+                <td><div class="person"><span class="avatar">${initials(r.name)}</span><div style="min-width:0"><div class="n">${r.name}${!r.assigned ? html` <span class="badge warn" title="Removed from this test after attempting">removed</span>` : ''}</div><div class="e">${r.email}${r.tags ? ` · ${r.tags}` : ''}</div></div></div></td>
                 <td>${stateBadge(r.state)}</td>
                 <td class="num">${r.attempt ? `${r.answered}/${exam.questionCount}` : '—'}</td>
                 <td class="num"><strong>${r.hasScore ? fmtNum(r.score) : '—'}</strong></td>
@@ -294,22 +294,22 @@ export async function renderExamMonitor(root, { id }) {
         await refreshKey();
         const kk = key?.answers || [];
         const n = exam.mode === 'cbt' ? (await ensureQuestions()).length : exam.questionCount;
-        const head = ['Name', 'Email', 'Group', 'Status', 'Score', 'Correct', 'Wrong', 'Not answered', ...Array.from({ length: n }, (_, i) => `Q${i + 1}`)];
+        const head = ['Name', 'Email', 'Tags', 'Status', 'Score', 'Correct', 'Wrong', 'Not answered', ...Array.from({ length: n }, (_, i) => `Q${i + 1}`)];
         const lines = [csvRow(head), csvRow(['ANSWER KEY', '', '', '', '', '', '', '', ...Array.from({ length: n }, (_, i) => (kk[i] || '').toUpperCase())])];
         rows.filter((r) => r.attempt).forEach((r) => {
           const a = r.attempt.answers || {};
-          lines.push(csvRow([r.name, r.email, r.group, r.state, r.hasScore ? r.score : '', r.correct ?? '', r.wrong ?? '', r.unattempted ?? '',
+          lines.push(csvRow([r.name, r.email, r.tags, r.state, r.hasScore ? r.score : '', r.correct ?? '', r.wrong ?? '', r.unattempted ?? '',
             ...Array.from({ length: n }, (_, i) => { const v = a[i] ?? a[String(i)]; if (!v) return '-'; if (!kk[i]) return v.toUpperCase(); return `${v.toUpperCase()} ${v === kk[i] ? '✓' : '✗'}`; })]));
         });
         downloadText(`${exam.title.replace(/[^\w\- ]+/g, '').trim() || 'answers'} - all answers.csv`, `\uFEFF${lines.join('\n')}`);
         return undefined;
       }
       case 'csv': {
-        const lines = [csvRow(['Rank', 'Name', 'Email', 'Group', 'Status', 'Score', 'Correct', 'Wrong', 'Not answered', 'Tab switches', 'Started', 'Submitted'])];
+        const lines = [csvRow(['Rank', 'Name', 'Email', 'Tags', 'Status', 'Score', 'Correct', 'Wrong', 'Not answered', 'Tab switches', 'Started', 'Submitted'])];
         const ranked = rankRows(rows.filter((r) => r.hasScore));
         const rankOf = new Map(ranked.map((r) => [r.uid, r.rank]));
         rows.forEach((r) => lines.push(csvRow([
-          rankOf.get(r.uid) ?? '', r.name, r.email, r.group, r.state, r.hasScore ? r.score : '', r.correct ?? '', r.wrong ?? '', r.unattempted ?? '',
+          rankOf.get(r.uid) ?? '', r.name, r.email, r.tags, r.state, r.hasScore ? r.score : '', r.correct ?? '', r.wrong ?? '', r.unattempted ?? '',
           r.attempt?.tabSwitches ?? '', r.attempt ? fmtDateTime(r.attempt.startedAt) : '', r.attempt?.submittedAt ? fmtDateTime(r.attempt.submittedAt) : '',
         ])));
         downloadText(`${exam.title.replace(/[^\w\- ]+/g, '').trim() || 'result'} - result.csv`, lines.join('\n'));

@@ -3,6 +3,9 @@ import { watchAllUsers, watchAllExams, adminUpdateUser, adminDeleteUser, examPha
 import {
   html, setHTML, $, $$, on, toast, confirmDialog, modal, friendlyError, fmtAgo, fmtDateTime, initials, plural, now, fmtCountdown,
 } from '../util.js';
+import {
+  cleanTag, hasTag, withTag, withoutTag, renameTag, tagPatch, tagStats, tagButton, mountTagPicker, isUpsc, TAG_MAX,
+} from '../tags.js';
 
 function avatar(u) {
   return html`<span class="avatar">${u.photoURL ? html`<img src="${u.photoURL}" alt="" referrerpolicy="no-referrer">` : initials(u.name)}</span>`;
@@ -23,26 +26,23 @@ async function act(fn, okMsg) {
   }
 }
 
-async function editUser(u, allGroups) {
+async function editUser(u, allTags) {
+  let picker;
   const result = await modal({
     title: 'Edit student',
     body: html`
       <div class="stack">
         <div class="field"><label for="eu-name">Name (shown on rank lists)</label><input class="input" id="eu-name" maxlength="80" value="${u.name}"></div>
-        <div class="field"><label for="eu-group">Group</label>
-          <input class="input" id="eu-group" maxlength="40" list="eu-groups" value="${u.group}" placeholder="e.g. UPSC, PGT, Bhaiya's friends">
-          <datalist id="eu-groups">${allGroups.map((g) => html`<option value="${g}">`)}</datalist>
-          <div class="help">Groups let you assign a test to many people in one click.</div>
-        </div>
+        <div class="field"><label for="eu-tag">Tags</label><div id="eu-tags"></div></div>
         <div class="small muted">${u.email}</div>
       </div>`,
+    onMount: (m) => { picker = mountTagPicker($('#eu-tags', m), { selected: u.tags, all: allTags, inputId: 'eu-tag' }); },
     actions: [
       { label: 'Cancel', value: null, variant: 'ghost' },
       { label: 'Save', variant: 'primary', handler: async (m) => {
         const name = $('#eu-name', m).value.trim();
-        const group = $('#eu-group', m).value.trim();
         if (name.length < 2) { toast('Name is too short.', 'warn'); return false; }
-        await adminUpdateUser(u.uid, { name, group });
+        await adminUpdateUser(u.uid, { name, ...tagPatch(picker.value()) });
         return true;
       } },
     ],
@@ -50,19 +50,35 @@ async function editUser(u, allGroups) {
   if (result) toast('Saved.', 'success');
 }
 
-async function approveWithGroup(u, allGroups) {
+async function editTags(u, allTags) {
+  let picker;
+  const r = await modal({
+    title: `Tags for ${u.name}`,
+    body: html`<div id="et-tags"></div>`,
+    onMount: (m) => { picker = mountTagPicker($('#et-tags', m), { selected: u.tags, all: allTags, inputId: 'et-tag' }); },
+    actions: [
+      { label: 'Cancel', value: null, variant: 'ghost' },
+      { label: 'Save tags', variant: 'primary', handler: async () => {
+        await adminUpdateUser(u.uid, tagPatch(picker.value()));
+        return true;
+      } },
+    ],
+  });
+  if (r) toast('Tags saved.', 'success');
+}
+
+async function approveWithTags(u, allTags) {
+  let picker;
   const r = await modal({
     title: `Approve ${u.name}?`,
     body: html`
       <p class="muted-strong">${u.email}</p>
-      <div class="field mt-3"><label for="ap-group">Group (optional)</label>
-        <input class="input" id="ap-group" maxlength="40" list="ap-groups" placeholder="e.g. UPSC or PGT">
-        <datalist id="ap-groups">${allGroups.map((g) => html`<option value="${g}">`)}</datalist>
-      </div>`,
+      <div class="field mt-3"><label for="ap-tag">Tags (optional)</label><div id="ap-tags"></div></div>`,
+    onMount: (m) => { picker = mountTagPicker($('#ap-tags', m), { selected: u.tags, all: allTags, inputId: 'ap-tag' }); },
     actions: [
       { label: 'Cancel', value: null, variant: 'ghost' },
-      { label: 'Approve', variant: 'ok', handler: async (m) => {
-        await adminUpdateUser(u.uid, { status: 'approved', group: $('#ap-group', m).value.trim() });
+      { label: 'Approve', variant: 'ok', handler: async () => {
+        await adminUpdateUser(u.uid, { status: 'approved', ...tagPatch(picker.value()) });
         return true;
       } },
     ],
@@ -70,14 +86,65 @@ async function approveWithGroup(u, allGroups) {
   if (r) toast(`${u.name} approved.`, 'success');
 }
 
-function userHandlers(root, getUsers, getGroups) {
+/** Give one tag to many students at once. `tag` empty → create a new one. Returns the tag name. */
+async function editMembers(users, tag) {
+  const pool = users.filter((u) => u.status === 'approved').sort((a, b) => a.name.localeCompare(b.name));
+  return modal({
+    title: tag ? `Who has “${tag}”?` : 'New tag',
+    body: html`
+      <div class="stack">
+        ${tag ? '' : html`<div class="field"><label for="tm-name">Tag name</label><input class="input" id="tm-name" maxlength="${TAG_MAX}" placeholder="e.g. UPSC 2027" autocomplete="off"></div>`}
+        ${pool.length ? html`<div class="user-pick">${pool.map((u) => html`
+          <label><input type="checkbox" data-tm="${u.uid}" ${tag && hasTag(u.tags, tag) ? 'checked' : ''}>${avatar(u)}
+            <span class="grow" style="min-width:0"><span style="font-weight:600">${u.name}</span><br><span class="small muted">${u.email}</span></span></label>`)}</div>`
+          : html`<p class="muted-strong">Approve a student first, then you can tag them.</p>`}
+      </div>`,
+    actions: [
+      { label: 'Cancel', value: null, variant: 'ghost' },
+      { label: tag ? 'Save' : 'Create tag', variant: 'primary', handler: async (m) => {
+        const typed = tag || cleanTag($('#tm-name', m).value);
+        if (!typed) { toast('Give the tag a name.', 'warn'); return false; }
+        const name = tagStats(users).find((t) => hasTag([t.name], typed))?.name || typed;
+        const ticked = new Set($$('[data-tm]:checked', m).map((c) => c.dataset.tm));
+        if (!tag && !ticked.size) { toast('Select at least one student.', 'warn'); return false; }
+        // a "new" tag that already exists only gains students, it never loses any
+        const changed = pool.filter((u) => (tag ? hasTag(u.tags, name) !== ticked.has(u.uid) : ticked.has(u.uid) && !hasTag(u.tags, name)));
+        await Promise.all(changed.map((u) => adminUpdateUser(u.uid, tagPatch(ticked.has(u.uid) ? withTag(u.tags, name) : withoutTag(u.tags, name)))));
+        toast('Tag saved.', 'success');
+        return name;
+      } },
+    ],
+  });
+}
+
+async function renameTagDialog(users, tag) {
+  return modal({
+    title: `Rename “${tag}”`,
+    body: html`<div class="field"><label for="tr-name">New name</label><input class="input" id="tr-name" maxlength="${TAG_MAX}" value="${tag}" autocomplete="off">
+      <div class="help">Changes it for every student. Using the name of another tag joins the two.</div></div>`,
+    actions: [
+      { label: 'Cancel', value: null, variant: 'ghost' },
+      { label: 'Rename', variant: 'primary', handler: async (m) => {
+        const to = cleanTag($('#tr-name', m).value);
+        if (!to) { toast('Give the tag a name.', 'warn'); return false; }
+        const members = users.filter((u) => hasTag(u.tags, tag));
+        await Promise.all(members.map((u) => adminUpdateUser(u.uid, tagPatch(renameTag(u.tags, tag, to)))));
+        toast('Tag renamed.', 'success');
+        return to;
+      } },
+    ],
+  });
+}
+
+function userHandlers(root, getUsers, getTags) {
   return on(root, 'click', '[data-ua]', async (e, b) => {
     const u = getUsers().find((x) => x.uid === b.dataset.uid);
     if (!u) return;
     const a = b.dataset.ua;
-    if (a === 'approve') return approveWithGroup(u, getGroups());
+    if (a === 'approve') return approveWithTags(u, getTags());
     if (a === 'quick-approve') return act(() => adminUpdateUser(u.uid, { status: 'approved' }), `${u.name} approved.`);
-    if (a === 'edit') return editUser(u, getGroups());
+    if (a === 'edit') return editUser(u, getTags());
+    if (a === 'tags') return editTags(u, getTags());
     if (a === 'block') {
       if (await confirmDialog(`${u.name} will lose access to all tests immediately.`, { title: 'Block this account?', okLabel: 'Block', danger: true })) {
         act(() => adminUpdateUser(u.uid, { status: 'blocked' }), `${u.name} blocked.`);
@@ -109,7 +176,7 @@ function actionsFor(u) {
     <button class="btn ghost sm" data-ua="delete" data-uid="${u.uid}" title="Delete">🗑</button>`;
 }
 
-const groupsOf = (users) => [...new Set(users.map((u) => u.group).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+const tagNames = (users) => tagStats(users).map((t) => t.name);
 
 // ── overview ─────────────────────────────────────────────────────────────────
 export async function renderAdminHome(root) {
@@ -133,7 +200,7 @@ export async function renderAdminHome(root) {
         </div>
         <div class="grid cols-4">
           <a class="card stat" href="#/admin/users" style="color:inherit;text-decoration:none"><div class="label">Pending requests</div><div class="value" style="color:${pending.length ? 'var(--accent)' : 'inherit'}">${pending.length}</div><div class="hint">Waiting for your approval</div></a>
-          <a class="card stat" href="#/admin/users" style="color:inherit;text-decoration:none"><div class="label">Students</div><div class="value">${approved.length}</div><div class="hint">${plural(groupsOf(approved).length, 'group')}</div></a>
+          <a class="card stat" href="#/admin/users" style="color:inherit;text-decoration:none"><div class="label">Students</div><div class="value">${approved.length}</div><div class="hint">${plural(tagNames(approved).length, 'tag')}</div></a>
           <a class="card stat" href="#/admin/exams" style="color:inherit;text-decoration:none"><div class="label">Live now</div><div class="value" style="color:${live.length ? 'var(--bad)' : 'inherit'}">${live.length}</div><div class="hint">${upcoming.length} upcoming · ${drafts.length} drafts</div></a>
           <a class="card stat" href="#/admin/exams" style="color:inherit;text-decoration:none"><div class="label">Results to publish</div><div class="value">${awaitingResult.length}</div><div class="hint">Ended tests</div></a>
         </div>
@@ -169,7 +236,7 @@ export async function renderAdminHome(root) {
     };
   };
 
-  const off = userHandlers(root, () => users || [], () => groupsOf(users || []));
+  const off = userHandlers(root, () => users || [], () => tagNames(users || []));
   const u1 = watchAllUsers((u) => { users = u; draw(); }, (e) => toast(friendlyError(e), 'error'));
   const u2 = watchAllExams((x) => { exams = x; draw(); }, (e) => toast(friendlyError(e), 'error'));
   const tick = setInterval(() => $$('[data-cd]', root).forEach((el) => { el.textContent = `in ${fmtCountdown(Number(el.dataset.cd) - now())}`; }), 1000);
@@ -181,7 +248,7 @@ export async function renderAdminUsers(root) {
   let users = null;
   let tab = 'pending';
   let search = '';
-  let group = '';
+  let tag = '';
   let tabChosen = false;
 
   const draw = () => {
@@ -190,17 +257,18 @@ export async function renderAdminUsers(root) {
     users.forEach((u) => { counts[u.status] = (counts[u.status] || 0) + 1; });
     if (!tabChosen && !counts.pending) tab = 'approved';
     tabChosen = true;
-    const groups = groupsOf(users);
+    const stats = tagStats(users);
+    if (tag && !hasTag(tagNames(users), tag)) tag = '';
     const q = search.toLowerCase();
     const list = users.filter((u) => (tab === 'all' || u.status === tab)
-      && (!group || u.group === group)
+      && (!tag || hasTag(u.tags, tag))
       && (!q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)));
 
     const searchHadFocus = document.activeElement?.id === 'u-search';
     setHTML(root, html`
       <div class="container">
         <div class="page-head">
-          <div><h1>Students</h1><p class="sub">Approve requests, organise students into groups, and remove access.</p></div>
+          <div><h1>Students</h1><p class="sub">Approve requests, sort students with tags, and remove access.</p></div>
           ${tab === 'pending' && counts.pending > 1 ? html`<button class="btn ok" id="approve-all">Approve all ${counts.pending}</button>` : ''}
         </div>
         <div class="tabs">
@@ -209,18 +277,27 @@ export async function renderAdminUsers(root) {
         </div>
         <div class="toolbar">
           <input class="input" id="u-search" type="search" placeholder="Search name or e-mail" value="${search}">
-          ${groups.length ? html`<div class="chips">
-            <button class="chip ${!group ? 'active' : ''}" data-group="">All groups</button>
-            ${groups.map((g) => html`<button class="chip ${group === g ? 'active' : ''}" data-group="${g}">${g}</button>`)}
-          </div>` : ''}
         </div>
+        <section class="tag-bar" aria-label="Tags">
+          <div class="tag-row">
+            ${stats.map((t) => tagButton(t.name, 'tag', { on: hasTag([t.name], tag), count: t.count, title: 'Show only these students' }))}
+            <button type="button" class="tag-add" id="tag-create">+ New tag</button>
+          </div>
+          ${tag ? html`<div class="tag-tools">
+            <span>${isUpsc([tag]) ? 'These students get the UPSC home screen.' : `Showing students tagged “${tag}”.`}</span>
+            <button type="button" class="btn secondary sm" id="tag-members">Add or remove students</button>
+            <button type="button" class="btn ghost sm" id="tag-rename">Rename</button>
+            <button type="button" class="btn ghost sm" id="tag-delete">Delete tag</button>
+            <button type="button" class="btn ghost sm" id="tag-clear">Show everyone</button>
+          </div>` : ''}
+        </section>
         <div class="card">
           ${list.length ? html`<div class="table-wrap"><table class="table">
-            <thead><tr><th>Student</th><th>Group</th><th>Status</th><th>Joined</th><th>Last seen</th><th class="num">Actions</th></tr></thead>
+            <thead><tr><th>Student</th><th>Tags</th><th>Status</th><th>Joined</th><th>Last seen</th><th class="num">Actions</th></tr></thead>
             <tbody>${list.map((u) => html`
               <tr>
                 <td><div class="person">${avatar(u)}<div style="min-width:0"><div class="n">${u.name}</div><div class="e">${u.email}</div></div></div></td>
-                <td>${u.group ? html`<span class="badge violet">${u.group}</span>` : html`<span class="muted">—</span>`}</td>
+                <td><div class="tag-row tag-cell">${u.tags.map((t) => tagButton(t, 'tag', { on: hasTag([t], tag), title: 'Show only these students' }))}${u.status === 'approved' ? html`<button type="button" class="tag-add" data-ua="tags" data-uid="${u.uid}" aria-label="Change tags for ${u.name}">${u.tags.length ? '+' : '+ Tag'}</button>` : ''}</div></td>
                 <td>${statusBadge(u.status)}</td>
                 <td class="nowrap small" title="${fmtDateTime(u.createdAt)}">${fmtAgo(u.createdAt)}</td>
                 <td class="nowrap small">${fmtAgo(u.lastSeenAt)}</td>
@@ -232,7 +309,22 @@ export async function renderAdminUsers(root) {
       </div>`);
 
     $$('[data-tab]', root).forEach((b) => { b.onclick = () => { tab = b.dataset.tab; tabChosen = true; draw(); }; });
-    $$('[data-group]', root).forEach((b) => { b.onclick = () => { group = b.dataset.group; draw(); }; });
+    $$('[data-tag]', root).forEach((b) => { b.onclick = () => { tag = hasTag([tag], b.dataset.tag) ? '' : b.dataset.tag; draw(); }; });
+    $('#tag-create', root).onclick = async () => {
+      const t = await editMembers(users, '');
+      if (t) { tag = t; tab = 'approved'; draw(); }
+    };
+    if (tag) {
+      $('#tag-clear', root).onclick = () => { tag = ''; draw(); };
+      $('#tag-members', root).onclick = () => editMembers(users, tag);
+      $('#tag-rename', root).onclick = async () => { const t = await renameTagDialog(users, tag); if (t) { tag = t; draw(); } };
+      $('#tag-delete', root).onclick = async () => {
+        const t = tag;
+        const members = users.filter((u) => hasTag(u.tags, t));
+        if (!(await confirmDialog(`“${t}” will be removed from ${plural(members.length, 'student')}. The students and their tests stay.`, { title: 'Delete this tag?', okLabel: 'Delete tag', danger: true }))) return;
+        await act(() => Promise.all(members.map((u) => adminUpdateUser(u.uid, tagPatch(withoutTag(u.tags, t))))), 'Tag deleted.');
+      };
+    }
     const s = $('#u-search', root);
     s.oninput = () => { search = s.value; draw(); };
     if (searchHadFocus) { const n = $('#u-search', root); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
@@ -244,7 +336,7 @@ export async function renderAdminUsers(root) {
     };
   };
 
-  const off = userHandlers(root, () => users || [], () => groupsOf(users || []));
+  const off = userHandlers(root, () => users || [], () => tagNames(users || []));
   const unsub = watchAllUsers((u) => { users = u; draw(); }, (e) => toast(friendlyError(e), 'error'));
   return () => { off(); unsub(); };
 }

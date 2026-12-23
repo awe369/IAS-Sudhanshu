@@ -120,7 +120,7 @@ function check(op, path, next) {
       if (p[1] !== u.uid) throw err('permission-denied');
       const cur = getRaw(path);
       if (!cur && next?.status !== 'pending') throw err('permission-denied');
-      if (cur && next && (next.status !== cur.status || next.group !== cur.group)) throw err('permission-denied');
+      if (cur && next && (next.status !== cur.status || next.group !== cur.group || JSON.stringify(next.tags) !== JSON.stringify(cur.tags))) throw err('permission-denied');
     }
     return;
   }

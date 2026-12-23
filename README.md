@@ -8,12 +8,19 @@ A private online test portal: students sign up, the admin approves them, and eac
 
 | Admin (you) | Students |
 |---|---|
-| Approve / reject / block sign-ups, sort students into groups (UPSC, PGT…) | Sign in with Google or e-mail, wait for approval |
+| Approve / reject / block sign-ups, sort students with tags (UPSC, PGT…) | Sign in with Google or e-mail, wait for approval |
 | Create tests two ways: **online questions (CBT)** pasted as text, or **PDF paper + OMR sheet** | See only the tests assigned to them |
 | Pick exactly who can see each test; several tests can run at the same time | Waiting room with countdown → test opens by itself |
 | Fixed time for everyone, or a flexible window | Question palette, mark for review, OMR bubbles, auto-save, resume after refresh |
 | Watch who is writing, extend time, end a test, reset or force-submit an attempt | Server-clock timer with auto-submit |
 | Automatic scoring with negative marking, CSV export, publish/hide results | Score, rank list, and answer review with explanations |
+
+## Tags and the UPSC home screen
+
+- A student can have several tags. On **Students**, tap a tag to filter, tap **+** to change a student's tags, and use **+ New tag** to tag many students at once. A selected tag can be renamed or deleted.
+- Students with a tag that starts with the word `UPSC` (`UPSC`, `UPSC 2027`…) get their own home screen: nameplate, exam countdown, daily duty and verse. Everyone else keeps the normal one.
+- The countdown dates are `UPSC_EXAMS` in `js/config.js`; update them every year.
+- Tags are stored as `tags` on `users/{uid}`. Old `group` values are read as a tag, so nothing has to be migrated and `firestore.rules` does not change.
 
 ## One-time Firebase setup
 

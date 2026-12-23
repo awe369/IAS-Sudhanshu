@@ -1,12 +1,21 @@
-import { session } from '../session.js';
+import { session, onSession } from '../session.js';
 import { watchMyExams, getAttempt, examPhase, attemptDeadline } from '../db.js';
 import {
   html, setHTML, $$, now, fmtDateTime, fmtDuration, fmtCountdown, friendlyError, logError, plural, fmtMarking,
 } from '../util.js';
+import { isUpsc } from '../tags.js';
+import { mountUpscHome } from './upsc-home.js';
 
 export async function renderDashboard(root) {
   const uid = session.user.uid;
-  document.body.classList.add('ivory');
+  // Students tagged UPSC get their own home screen; everyone else sees the Ivory one.
+  let upsc = isUpsc(session.profile?.tags);
+  let home = null; // mounted UPSC screen
+  const syncLook = () => {
+    document.body.classList.toggle('upsc', upsc);
+    document.body.classList.toggle('ivory', !upsc);
+  };
+  syncLook();
   let exams = null;
   let error = null;
   const attempts = new Map(); // examId → attempt | null
@@ -72,6 +81,7 @@ export async function renderDashboard(root) {
 
   function draw() {
     if (error && !exams) {
+      home = null;
       setHTML(root, html`<div class="container"><div class="alert bad">${friendlyError(error)}</div></div>`);
       return;
     }
@@ -80,6 +90,11 @@ export async function renderDashboard(root) {
     const active = decorated.filter((x) => !x.st.done).sort((a, b) => a.e.startAt - b.e.startAt);
     const past = decorated.filter((x) => x.st.done).sort((a, b) => b.e.startAt - a.e.startAt);
     const liveCount = active.filter((x) => x.st.phase === 'live').length;
+    if (upsc) {
+      home ||= mountUpscHome(root, { uid, name: session.profile?.name || '' });
+      home.update({ active, past, tab, setTab: (t) => { tab = t; draw(); } });
+      return;
+    }
     const list = tab === 'active' ? active : past;
     const first = (session.profile?.name || '').split(' ')[0];
 
@@ -126,7 +141,17 @@ export async function renderDashboard(root) {
     $$('[data-cd]', root).forEach((el) => { el.textContent = fmtCountdown(Number(el.dataset.cd) - now()); });
   }, 1000);
 
-  return () => { unsub(); clearInterval(tick); document.body.classList.remove('ivory'); };
+  // the admin may add or remove the tag while this page is open
+  const offSession = onSession((s) => {
+    const next = isUpsc(s.profile?.tags);
+    if (next === upsc) return;
+    upsc = next;
+    home = null;
+    syncLook();
+    draw();
+  });
+
+  return () => { unsub(); offSession(); clearInterval(tick); document.body.classList.remove('ivory', 'upsc'); };
 }
 
 function greeting() {
