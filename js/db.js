@@ -2,6 +2,7 @@
 //  Data access layer. Views never call Firestore directly.
 //
 //  users/{uid}                         profile + approval status
+//  users/{uid}/study/mistakes          revision progress of the mistake notebook
 //  exams/{examId}                      test settings, schedule, who can see it
 //  exams/{examId}/content/questions    online questions (no answers)
 //  exams/{examId}/content/paper        PDF info (upload or Drive link)
@@ -13,11 +14,11 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import {
   db, doc, collection, getDoc, getDocs, getDocFromServer, setDoc, updateDoc, deleteDoc,
-  onSnapshot, query, where, serverTimestamp, deleteField, Timestamp, Bytes,
+  onSnapshot, query, where, serverTimestamp, deleteField, arrayUnion, Timestamp, Bytes,
 } from './firebase.js';
 import { PDF_CHUNK_BYTES, ADMIN_EMAILS } from './config.js';
 import { toMillis, now, logError, capName } from './util.js';
-import { normTags } from './tags.js';
+import { normTags, hasTag, renameTag, withoutTag } from './tags.js';
 
 const userRef = (uid) => doc(db, 'users', uid);
 const examRef = (id) => doc(db, 'exams', id);
@@ -39,6 +40,7 @@ function normUser(snap) {
     photoURL: d.photoURL || '',
     status: d.status || 'pending',
     tags: normTags(Array.isArray(d.tags) ? d.tags : [d.group]), // older profiles only have `group`
+    mistakes: d.mistakes === true, // mistake notebook allowed by the admin
     provider: d.provider || '',
     createdAt: toMillis(d.createdAt),
     lastSeenAt: toMillis(d.lastSeenAt),
@@ -64,6 +66,8 @@ export function normExam(snap) {
     marksWrong: Number(d.marksWrong ?? 0),
     allowedUids: Array.isArray(d.allowedUids) ? d.allowedUids : [],
     visibleTo: Array.isArray(d.visibleTo) ? d.visibleTo : [],
+    autoTags: normTags(Array.isArray(d.autoTags) ? d.autoTags : []), // students with these tags get the test, also later ones
+    autoExclude: Array.isArray(d.autoExclude) ? d.autoExclude : [], // tagged students the admin unticked
     resultsPublished: !!d.resultsPublished,
     showSolutions: d.showSolutions !== false,
     hasKey: !!d.hasKey,
@@ -212,6 +216,8 @@ export async function saveExamDoc(id, data, isNew) {
     marksWrong: Number(data.marksWrong),
     allowedUids: data.allowedUids,
     visibleTo: data.status === 'published' ? data.allowedUids : [],
+    autoTags: data.autoTags || [],
+    autoExclude: data.autoExclude || [],
     showSolutions: data.showSolutions !== false,
     hasKey: !!data.hasKey,
     hasEn: data.hasEn !== false,
@@ -231,6 +237,20 @@ export function setExamPublished(exam, published) {
     visibleTo: published ? exam.allowedUids : [],
     updatedAt: serverTimestamp(),
   });
+}
+
+/** Adds students to a test without touching the others (safe against parallel edits). */
+export function addToExam(exam, uids) {
+  const patch = { allowedUids: arrayUnion(...uids), updatedAt: serverTimestamp() };
+  if (exam.status === 'published') patch.visibleTo = arrayUnion(...uids);
+  return updateDoc(examRef(exam.id), patch);
+}
+
+/** Keeps tests that follow a tag in step when the tag is renamed (`to`) or deleted (`to` empty). */
+export async function retagExams(from, to) {
+  const qs = await getDocs(collection(db, 'exams'));
+  const hit = qs.docs.map(normExam).filter((e) => hasTag(e.autoTags, from));
+  await Promise.all(hit.map((e) => updateDoc(examRef(e.id), { autoTags: to ? renameTag(e.autoTags, from, to) : withoutTag(e.autoTags, from) })));
 }
 
 /** Adds minutes to everyone's time (window end and personal duration). */
@@ -433,6 +453,16 @@ export async function getReview(examId) {
     solutions: sol.exists() ? sol.data() : { answers: [], explanations: [], explanationsHi: [], hidden: true },
   };
 }
+
+// ── mistake notebook progress ────────────────────────────────────────────────
+const notebookRef = (uid) => doc(db, 'users', uid, 'study', 'mistakes');
+
+export async function getNotebook(uid) {
+  const s = await getDoc(notebookRef(uid));
+  return s.exists() ? (s.data().items || {}) : null;
+}
+export const createNotebook = (uid, items) => setDoc(notebookRef(uid), { items, updatedAt: serverTimestamp() });
+export const saveNotebookItem = (uid, id, state) => updateDoc(notebookRef(uid), { [`items.${id}`]: state, updatedAt: serverTimestamp() });
 
 // ── deletion ─────────────────────────────────────────────────────────────────
 export async function deleteExamDeep(exam) {

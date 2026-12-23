@@ -15,12 +15,21 @@ A private online test portal: students sign up, the admin approves them, and eac
 | Watch who is writing, extend time, end a test, reset or force-submit an attempt | Server-clock timer with auto-submit |
 | Automatic scoring with negative marking, CSV export, publish/hide results | Score, rank list, and answer review with explanations |
 
-## Tags and the UPSC home screen
+## Tags and home screens
 
 - A student can have several tags. On **Students**, tap a tag to filter, tap **+** to change a student's tags, and use **+ New tag** to tag many students at once. A selected tag can be renamed or deleted.
-- Students with a tag that starts with the word `UPSC` (`UPSC`, `UPSC 2027`…) get their own home screen: nameplate, exam countdown, daily duty and verse. Everyone else keeps the normal one.
-- The countdown dates are `UPSC_EXAMS` in `js/config.js`; update them every year.
-- Tags are stored as `tags` on `users/{uid}`. Old `group` values are read as a tag, so nothing has to be migrated and `firestore.rules` does not change.
+- Tags starting with `UPSC`, `UPPSC` (or `UPPCS`) and `PGT` open their own home screen (`js/looks.js`). Everyone else keeps the normal one.
+- With several of these tags the first one opens, and a switch at the top changes the screen. The choice is remembered on the device. All tests are listed on every screen; daily duty is separate for each.
+- Exam dates are `EXAM_DATES` in `js/config.js`; update them every year. Without a date the countdown says "Exam date awaited".
+- Tags are stored as `tags` on `users/{uid}`. Old `group` values are read as a tag, so nothing has to be migrated.
+
+### Tests that follow a tag
+
+Tap a tag in the test editor and students who get that tag later receive the test too, until it ends. Students you untick stay out, and removing a tag does not take a test away. The adding is done by the admin's browser: at once when the admin tags someone, otherwise when the admin next opens the portal.
+
+## Mistake notebook
+
+Off for everyone until the admin switches it on under **Students → Mistake notebook** (or for all students with a tag). Without it there is no menu entry and `#/mistakes` leads home. It collects wrong answers from published online tests with a visible answer key (not PDF tests) and repeats them after 1, 7 and 21 days. Progress is stored in `users/{uid}/study/mistakes`; until the current `firestore.rules` are published it stays on the student's device.
 
 ## One-time Firebase setup
 

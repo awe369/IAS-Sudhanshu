@@ -1,10 +1,10 @@
 import { session } from '../session.js';
-import { watchAllUsers, watchAllExams, adminUpdateUser, adminDeleteUser, examPhase, isAdminEmail } from '../db.js';
+import { watchAllUsers, watchAllExams, adminUpdateUser, adminDeleteUser, retagExams, examPhase, isAdminEmail } from '../db.js';
 import {
   html, setHTML, $, $$, on, toast, confirmDialog, modal, friendlyError, fmtAgo, fmtDateTime, initials, plural, now, fmtCountdown,
 } from '../util.js';
 import {
-  cleanTag, hasTag, withTag, withoutTag, renameTag, tagPatch, tagStats, tagButton, mountTagPicker, isUpsc, TAG_MAX,
+  cleanTag, hasTag, withTag, withoutTag, renameTag, tagPatch, tagStats, tagButton, mountTagPicker, lookNote, TAG_MAX,
 } from '../tags.js';
 
 function avatar(u) {
@@ -121,13 +121,14 @@ async function renameTagDialog(users, tag) {
   return modal({
     title: `Rename “${tag}”`,
     body: html`<div class="field"><label for="tr-name">New name</label><input class="input" id="tr-name" maxlength="${TAG_MAX}" value="${tag}" autocomplete="off">
-      <div class="help">Changes it for every student. Using the name of another tag joins the two.</div></div>`,
+      <div class="help">Changes it for every student. Using the name of another tag joins the two, together with the tests set to follow them.</div></div>`,
     actions: [
       { label: 'Cancel', value: null, variant: 'ghost' },
       { label: 'Rename', variant: 'primary', handler: async (m) => {
         const to = cleanTag($('#tr-name', m).value);
         if (!to) { toast('Give the tag a name.', 'warn'); return false; }
         const members = users.filter((u) => hasTag(u.tags, tag));
+        await retagExams(tag, to);
         await Promise.all(members.map((u) => adminUpdateUser(u.uid, tagPatch(renameTag(u.tags, tag, to)))));
         toast('Tag renamed.', 'success');
         return to;
@@ -144,6 +145,7 @@ function userHandlers(root, getUsers, getTags) {
     if (a === 'approve') return approveWithTags(u, getTags());
     if (a === 'quick-approve') return act(() => adminUpdateUser(u.uid, { status: 'approved' }), `${u.name} approved.`);
     if (a === 'edit') return editUser(u, getTags());
+    if (a === 'notebook') return act(() => adminUpdateUser(u.uid, { mistakes: !u.mistakes }), `Mistake notebook ${u.mistakes ? 'hidden from' : 'opened for'} ${u.name}.`);
     if (a === 'tags') return editTags(u, getTags());
     if (a === 'block') {
       if (await confirmDialog(`${u.name} will lose access to all tests immediately.`, { title: 'Block this account?', okLabel: 'Block', danger: true })) {
@@ -259,6 +261,7 @@ export async function renderAdminUsers(root) {
     tabChosen = true;
     const stats = tagStats(users);
     if (tag && !hasTag(tagNames(users), tag)) tag = '';
+    const tagged = users.filter((u) => tag && u.status === 'approved' && hasTag(u.tags, tag));
     const q = search.toLowerCase();
     const list = users.filter((u) => (tab === 'all' || u.status === tab)
       && (!tag || hasTag(u.tags, tag))
@@ -284,8 +287,9 @@ export async function renderAdminUsers(root) {
             <button type="button" class="tag-add" id="tag-create">+ New tag</button>
           </div>
           ${tag ? html`<div class="tag-tools">
-            <span>${isUpsc([tag]) ? 'These students get the UPSC home screen.' : `Showing students tagged “${tag}”.`}</span>
+            <span>${lookNote([tag], 'These students get') || `Showing students tagged “${tag}”.`}</span>
             <button type="button" class="btn secondary sm" id="tag-members">Add or remove students</button>
+            <button type="button" class="btn secondary sm" id="tag-notebook">Mistake notebook: turn ${tagged.every((u) => u.mistakes) ? 'off' : 'on'} for all</button>
             <button type="button" class="btn ghost sm" id="tag-rename">Rename</button>
             <button type="button" class="btn ghost sm" id="tag-delete">Delete tag</button>
             <button type="button" class="btn ghost sm" id="tag-clear">Show everyone</button>
@@ -293,11 +297,12 @@ export async function renderAdminUsers(root) {
         </section>
         <div class="card">
           ${list.length ? html`<div class="table-wrap"><table class="table">
-            <thead><tr><th>Student</th><th>Tags</th><th>Status</th><th>Joined</th><th>Last seen</th><th class="num">Actions</th></tr></thead>
+            <thead><tr><th>Student</th><th>Tags</th><th>Mistake notebook</th><th>Status</th><th>Joined</th><th>Last seen</th><th class="num">Actions</th></tr></thead>
             <tbody>${list.map((u) => html`
               <tr>
                 <td><div class="person">${avatar(u)}<div style="min-width:0"><div class="n">${u.name}</div><div class="e">${u.email}</div></div></div></td>
                 <td><div class="tag-row tag-cell">${u.tags.map((t) => tagButton(t, 'tag', { on: hasTag([t], tag), title: 'Show only these students' }))}${u.status === 'approved' ? html`<button type="button" class="tag-add" data-ua="tags" data-uid="${u.uid}" aria-label="Change tags for ${u.name}">${u.tags.length ? '+' : '+ Tag'}</button>` : ''}</div></td>
+                <td>${u.status === 'approved' ? html`<button type="button" class="switch" role="switch" aria-checked="${String(u.mistakes)}" aria-label="Mistake notebook for ${u.name}" data-ua="notebook" data-uid="${u.uid}"><i></i>${u.mistakes ? 'On' : 'Off'}</button>` : ''}</td>
                 <td>${statusBadge(u.status)}</td>
                 <td class="nowrap small" title="${fmtDateTime(u.createdAt)}">${fmtAgo(u.createdAt)}</td>
                 <td class="nowrap small">${fmtAgo(u.lastSeenAt)}</td>
@@ -316,13 +321,21 @@ export async function renderAdminUsers(root) {
     };
     if (tag) {
       $('#tag-clear', root).onclick = () => { tag = ''; draw(); };
+      $('#tag-notebook', root).onclick = () => {
+        const mistakes = !tagged.every((u) => u.mistakes);
+        act(() => Promise.all(tagged.filter((u) => u.mistakes !== mistakes).map((u) => adminUpdateUser(u.uid, { mistakes }))),
+          `Mistake notebook ${mistakes ? 'opened for' : 'hidden from'} ${plural(tagged.length, 'student')}.`);
+      };
       $('#tag-members', root).onclick = () => editMembers(users, tag);
       $('#tag-rename', root).onclick = async () => { const t = await renameTagDialog(users, tag); if (t) { tag = t; draw(); } };
       $('#tag-delete', root).onclick = async () => {
         const t = tag;
         const members = users.filter((u) => hasTag(u.tags, t));
         if (!(await confirmDialog(`“${t}” will be removed from ${plural(members.length, 'student')}. The students and their tests stay.`, { title: 'Delete this tag?', okLabel: 'Delete tag', danger: true }))) return;
-        await act(() => Promise.all(members.map((u) => adminUpdateUser(u.uid, tagPatch(withoutTag(u.tags, t))))), 'Tag deleted.');
+        await act(async () => {
+          await retagExams(t, '');
+          await Promise.all(members.map((u) => adminUpdateUser(u.uid, tagPatch(withoutTag(u.tags, t)))));
+        }, 'Tag deleted.');
       };
     }
     const s = $('#u-search', root);

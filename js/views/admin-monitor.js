@@ -182,7 +182,7 @@ export async function renderExamMonitor(root, { id }) {
           <div class="card stat"><div class="label">${phase === 'upcoming' ? 'Starts in' : phase === 'live' ? 'Closes in' : 'Schedule'}</div>
             <div class="value" style="font-size:20px" data-tick>${phase === 'upcoming' ? fmtCountdown(exam.startAt - now()) : phase === 'live' ? fmtCountdown(exam.endAt - now()) : fmtDateTime(exam.startAt)}</div>
             <div class="hint">${fmtDateTime(exam.startAt)} → ${fmtDateTime(exam.endAt)} · ${fmtDuration(exam.durationMin * 60000)}</div></div>
-          <div class="card stat"><div class="label">Assigned</div><div class="value">${exam.allowedUids.length}</div><div class="hint">${started} started · ${writing} writing now</div></div>
+          <div class="card stat"><div class="label">Assigned</div><div class="value">${exam.allowedUids.length}</div><div class="hint">${started} started · ${writing} writing now${exam.autoTags.length ? ` · follows ${exam.autoTags.join(', ')}` : ''}</div></div>
           <div class="card stat"><div class="label">Submitted</div><div class="value">${submitted}</div><div class="hint">${exam.allowedUids.length - started} not started</div></div>
           <div class="card stat"><div class="label">Average score</div><div class="value">${avg == null ? '—' : fmtNum(avg)}</div><div class="hint">${scored.length ? `Top ${fmtNum(Math.max(...scored.map((r) => r.score)))}` : 'After attempts'}</div></div>
         </div>

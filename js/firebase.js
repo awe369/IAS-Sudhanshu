@@ -27,6 +27,7 @@ import {
   where,
   serverTimestamp,
   deleteField,
+  arrayUnion,
   Timestamp,
   Bytes,
 } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
@@ -58,6 +59,7 @@ export {
   where,
   serverTimestamp,
   deleteField,
+  arrayUnion,
   Timestamp,
   Bytes,
 };

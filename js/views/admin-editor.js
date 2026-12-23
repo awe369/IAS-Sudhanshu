@@ -18,7 +18,8 @@ import {
   html, setHTML, $, $$, on, toast, modal, confirmDialog, friendlyError, logError, now,
   toLocalInput, fromLocalInput, fmtDateTime, fmtBytes, plural, initials, downloadText,
 } from '../util.js';
-import { tagStats, hasTag, tagTone, tagLabel } from '../tags.js';
+import { tagStats, hasTag, withTag, withoutTag, normTags, tagTone, tagLabel } from '../tags.js';
+import { followsTag } from '../autoassign.js';
 
 const SAMPLE = `Section: Polity
 Q1. Consider the following statements:
@@ -63,6 +64,8 @@ export async function renderExamEditor(root, params, ctx) {
     marksWrong: 0.66,
     showSolutions: true,
     allowed: new Set(),
+    autoTags: [],        // everyone with these tags gets the test, also later ones
+    excluded: new Set(), // tagged students unticked by hand
     items: [],           // parsed CBT questions (source of truth)
     raw: '',             // text in the "paste" tab
     rawParsed: '',       // text that produced `items` last time
@@ -104,6 +107,8 @@ export async function renderExamEditor(root, params, ctx) {
       marksWrong: existing.marksWrong,
       showSolutions: existing.showSolutions,
       allowed: new Set(existing.allowedUids),
+      autoTags: existing.autoTags,
+      excluded: new Set(existing.autoExclude),
       count: existing.questionCount || 100,
     });
     if (existing.mode === 'cbt') {
@@ -696,10 +701,11 @@ export async function renderExamEditor(root, params, ctx) {
 
   // ── participants ─────────────────────────────────────────────────────────
   let userView = 'all'; // all | selected | not
+  const pick = (u) => { f.allowed.add(u.uid); f.excluded.delete(u.uid); };
   function drawPeople() {
     const box = $('#people', root);
     const pool = users.filter((u) => u.status === 'approved');
-    const groups = tagStats(pool).map((t) => t.name);
+    const groups = normTags([...tagStats(pool).map((t) => t.name), ...f.autoTags]);
     if (userGroup && !hasTag(groups, userGroup)) userGroup = '';
     const q = userSearch.toLowerCase();
     const inPool = (id) => pool.some((u) => u.uid === id);
@@ -721,8 +727,8 @@ export async function renderExamEditor(root, params, ctx) {
         </div>
         <div class="row"><button type="button" class="btn secondary sm" id="p-all">Select ${userGroup ? `all in “${userGroup}”` : userView !== 'all' || q ? 'all shown' : 'everyone'}</button><button type="button" class="btn ghost sm" id="p-none">Clear</button></div>
       </div>
-      ${groups.length ? html`<p class="small muted-strong" style="margin-bottom:8px">Tap a tag to add or remove everyone who has it</p><div class="group-cards">${groups.map((g) => { const st = gStat(g); const full = st.n === st.total; const part = st.n > 0 && !full;
-        return html`<button type="button" class="group-card ${tagTone(g)} ${full ? 'full' : part ? 'part' : ''}" data-gtoggle="${g}" title="${full ? 'Remove' : 'Add'} everyone with this tag">
+      ${groups.length ? html`<p class="small muted-strong" style="margin-bottom:8px">Tap a tag: everyone who has it gets this test, and so does anyone you give the tag to before the test ends</p><div class="group-cards">${groups.map((g) => { const st = gStat(g); const full = hasTag(f.autoTags, g); const part = st.n > 0 && !full;
+        return html`<button type="button" class="group-card ${tagTone(g)} ${full ? 'full' : part ? 'part' : ''}" data-gtoggle="${g}" aria-pressed="${full ? 'true' : 'false'}" title="${full ? 'Stop following this tag and remove its students' : 'Give this test to everyone with this tag'}">
           <span class="g-ic">${full ? '✓' : part ? '–' : '＋'}</span><span class="g-name">${g}</span><span class="g-n">${st.n}/${st.total}</span></button>`; })}</div>` : ''}
       <div class="toolbar">
         <input class="input" id="p-search" type="search" placeholder="Search name or email" value="${userSearch}">
@@ -745,21 +751,35 @@ export async function renderExamEditor(root, params, ctx) {
     $$('[data-pv2]', box).forEach((b) => { b.onclick = () => { userView = b.dataset.pv2; drawPeople(); }; });
     $$('[data-gtoggle]', box).forEach((b) => {
       b.onclick = () => {
-        const members = pool.filter((u) => hasTag(u.tags, b.dataset.gtoggle));
-        const all = members.every((u) => f.allowed.has(u.uid));
-        members.forEach((u) => (all ? f.allowed.delete(u.uid) : f.allowed.add(u.uid)));
+        const t = b.dataset.gtoggle;
+        const members = pool.filter((u) => hasTag(u.tags, t));
+        if (hasTag(f.autoTags, t)) {
+          f.autoTags = withoutTag(f.autoTags, t);
+          members.filter((u) => !followsTag(f, u)).forEach((u) => { f.allowed.delete(u.uid); f.excluded.delete(u.uid); });
+        } else {
+          f.autoTags = withTag(f.autoTags, t);
+          members.forEach(pick);
+        }
         dirty = true; drawPeople();
       };
     });
-    $('#p-all', box).onclick = () => { shown.forEach((u) => f.allowed.add(u.uid)); dirty = true; drawPeople(); };
-    $('#p-none', box).onclick = () => { f.allowed.clear(); dirty = true; drawPeople(); };
+    $('#p-all', box).onclick = () => { shown.forEach(pick); dirty = true; drawPeople(); };
+    $('#p-none', box).onclick = () => { f.allowed.clear(); f.autoTags = []; f.excluded.clear(); dirty = true; drawPeople(); };
   }
   disposers.push(on(root, 'change', '[data-pu]', (e, cb) => {
-    if (cb.checked) f.allowed.add(cb.dataset.pu); else f.allowed.delete(cb.dataset.pu);
+    const u = users.find((x) => x.uid === cb.dataset.pu);
+    if (!u) return;
+    if (cb.checked) pick(u);
+    else { f.allowed.delete(u.uid); if (followsTag(f, u)) f.excluded.add(u.uid); } // stays out even though the tag is on
     drawPeople();
   }));
 
-  const unsubUsers = watchAllUsers((list) => { users = list; drawPeople(); }, (e) => toast(friendlyError(e), 'error'));
+  const unsubUsers = watchAllUsers((list) => {
+    users = list;
+    // someone tagged while this page is open
+    if (phase !== 'ended') users.filter((u) => u.status === 'approved' && followsTag(f, u) && !f.excluded.has(u.uid)).forEach(pick);
+    drawPeople();
+  }, (e) => toast(friendlyError(e), 'error'));
 
   drawPaper();
 
@@ -820,6 +840,8 @@ export async function renderExamEditor(root, params, ctx) {
         marksWrong: mw,
         showSolutions: $('#sol', root).checked,
         allowedUids: [...f.allowed],
+        autoTags: f.autoTags,
+        autoExclude: [...f.excluded],
         hasKey: (key || []).some(Boolean),
         ...langFlags,
       },

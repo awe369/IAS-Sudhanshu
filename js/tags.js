@@ -4,6 +4,7 @@
 //  the single-label field used before tags existed.
 // ─────────────────────────────────────────────────────────────────────────────
 import { html, setHTML, $, $$ } from './util.js';
+import { LOOKS, looksFor } from './looks.js';
 
 export const TAG_MAX = 30;
 const SUGGESTED = ['UPSC', 'UPPSC', 'PGT'];
@@ -28,8 +29,13 @@ export function tagPatch(tags) {
   return { tags: t, group: t[0] || '' };
 }
 
-/** "UPSC", "upsc 2027", "UPSC-Prelims" → true; "UPPSC" → false. */
-export const isUpsc = (tags) => (tags || []).some((t) => /^upsc(?![a-z0-9])/i.test(cleanTag(t)));
+/** One line about the home screen these tags open, or '' for the normal one. */
+export function lookNote(tags, who = 'This student gets') {
+  const names = looksFor(tags).map((l) => LOOKS[l].name);
+  if (!names.length) return '';
+  return names.length === 1 ? `${who} the ${names[0]} home screen.`
+    : `${who} the ${names.join(' and ')} home screens and can switch between them. ${names[0]} opens first.`;
+}
 
 /** Every tag in use with its number of students, A→Z. */
 export function tagStats(users) {
@@ -44,7 +50,8 @@ export function tagStats(users) {
 
 /** Same tag → same colour everywhere. */
 export function tagTone(t) {
-  if (isUpsc([t])) return 'tone-upsc';
+  const [look] = looksFor([t]);
+  if (look) return `tone-${look}`;
   let h = 0;
   for (const c of key(t)) h = (h * 31 + c.codePointAt(0)) >>> 0;
   return `tone-${h % 6}`;
@@ -71,9 +78,8 @@ export function mountTagPicker(box, { selected = [], all = [], inputId = 'tag-ne
   const draw = () => {
     const options = normTags([...chosen, ...all, ...SUGGESTED]).sort((a, b) => a.localeCompare(b));
     setHTML($('[data-tp-list]', box), html`${options.map((t) => tagButton(t, 'tp', { on: hasTag(chosen, t) }))}`);
-    $('[data-tp-note]', box).textContent = isUpsc(chosen)
-      ? 'This student gets the UPSC home screen.'
-      : 'Tap to add or remove. A student can have several tags.';
+    $('[data-tp-note]', box).textContent = lookNote(chosen)
+      || 'Tap to add or remove. A student can have several tags.';
     $$('[data-tp]', box).forEach((b) => {
       b.onclick = () => {
         const t = b.dataset.tp;

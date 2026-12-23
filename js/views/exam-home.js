@@ -1,16 +1,15 @@
-// Home screen for students tagged UPSC: a hill road at dawn, from Prelims to Mussoorie.
+// Home screens for students with an exam tag: UPSC (hill road), UPPSC (the Sangam), PGT (a classroom).
+// One mount function; each look brings its own words (looks.js), scene and countdown.
 import {
   html, setHTML, $, $$, now, fmtDateTime, fmtDuration, fmtCountdown, plural, fmtMarking, readJSON, writeJSON,
 } from '../util.js';
-import {
-  indiaDay, nextExam, DUTIES, DUTY_MIN, dutyStreak, dutyHistory, SERVICES, VERSES, verseOfDay, STAGES,
-} from '../upsc.js';
+import { LOOKS, indiaDay, nextExam, DUTY_MIN, dutyStreak, dutyHistory, verseOfDay } from '../looks.js';
 
-const FONTS = 'https://fonts.googleapis.com/css2?family=Khand:wght@500;600;700&family=Tiro+Devanagari+Hindi&display=swap';
+const FONTS = 'https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&family=Khand:wght@500;600;700&family=Tiro+Devanagari+Hindi&display=swap';
 function loadFonts() {
-  if (document.getElementById('upsc-fonts')) return;
+  if (document.getElementById('look-fonts')) return;
   const l = document.createElement('link');
-  l.id = 'upsc-fonts'; l.rel = 'stylesheet'; l.href = FONTS;
+  l.id = 'look-fonts'; l.rel = 'stylesheet'; l.href = FONTS;
   document.head.appendChild(l);
 }
 
@@ -35,8 +34,8 @@ const ROAD = (() => {
   return `M${[...left, ...right].join('L')}Z`;
 })();
 
-/** The sun climbs as the exam comes closer. */
-function scene(days) {
+/** UPSC: hill road at dawn. The sun climbs as the exam comes closer. */
+function hillScene(days) {
   const risen = days == null ? 1 : Math.max(0, Math.min(1, 1 - days / 365));
   const sunY = Math.round(330 - risen * 130);
   const tree = (x, y, s) => html`<path d="M${x} ${y - 34 * s}l${9 * s} ${16 * s}h${-4 * s}l${7 * s} ${13 * s}h${-24 * s}l${7 * s} ${-13 * s}h${-4 * s}z"/>`;
@@ -55,6 +54,39 @@ function scene(days) {
     <g fill="#143a35">${[[60, 466, 1.3], [104, 474, 1.7], [160, 470, 1.2], [330, 470, 1.5], [380, 478, 1.9], [520, 470, 1.4], [562, 480, 1.8], [610, 474, 1.2], [870, 474, 1.5], [912, 482, 1.9], [1010, 470, 1.4], [1190, 474, 1.7], [1240, 480, 1.3], [1350, 470, 1.8], [1398, 480, 1.4]].map(([x, y, s]) => tree(x, y, s))}</g>
     <path fill="#0f2b29" d="M0 486C200 462 420 494 640 492L672 520H0ZM760 520C800 490 1100 466 1440 488V520Z"/>
   </svg>`;
+}
+
+/** UPPSC: the Sangam at Prayagraj, where pale Ganga water meets the green Yamuna. */
+function riverScene() {
+  const cables = (x, dir) => html`${[1, 2, 3, 4, 5, 6].map((i) => html`<path d="M${x} ${168 + i * 7}L${x + dir * i * 36} 262"/>`)}`;
+  const bird = (x, y, s) => html`<path d="M${x} ${y}q${7 * s} ${-8 * s} ${14 * s} 0q${7 * s} ${-8 * s} ${14 * s} 0"/>`;
+  const lamp = (x, y, s) => html`<g transform="translate(${x} ${y}) scale(${s})"><ellipse cx="0" cy="13" rx="30" ry="6" fill="#ffc46b" opacity=".45"/><path d="M-15 2h30q-3 12-15 12t-15-12z" fill="#a8431a"/><path d="M0-18q9 11 0 18q-9-7 0-18z" fill="#ff9d1f"/></g>`;
+  return html`<svg class="up-scene" viewBox="0 0 1440 520" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+    <circle cx="672" cy="206" r="42" fill="#ffcf7d"/>
+    <path fill="#a9bfc0" d="M0 262V240l60-6 40 4V214l14-22 14 22v22l70-6 60 8 30-4v-16l10-16 10 16v14l120 6 180-4 200 6 190-4 90 2V210l16-26 16 26v24l100-6 80 6V222l12-18 12 18v14l116-6V262Z"/>
+    <g fill="none" stroke="#4c6f80" stroke-width="2">${cables(820, -1)}${cables(820, 1)}${cables(1180, -1)}${cables(1180, 1)}</g>
+    <path fill="#345a6d" d="M812 262l5-104h6l5 104zM1172 262l5-104h6l5 104zM560 258h880v9H560z"/>
+    <g fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round">${bird(640, 120, 1.2)}${bird(690, 96, 0.9)}${bird(730, 138, 0.8)}${bird(980, 100, 1)}</g>
+    <path fill="#d9d3b4" d="M0 266H1440V520H0Z"/>
+    <path fill="#3b8a94" d="M1440 266H640C760 300 560 330 700 372S560 440 640 520H1440Z"/>
+    <path fill="none" stroke="#f3efdd" stroke-width="5" stroke-linecap="round" d="M640 266C760 300 560 330 700 372S560 440 640 520"/>
+    <g fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="3" stroke-linecap="round"><path d="M80 306h90M250 336h130M60 388h70M420 404h90M200 448h150M900 306h120M1240 330h140M840 372h80M1130 420h170M760 462h110"/></g>
+    ${lamp(500, 452, 1)}${lamp(715, 476, 1.25)}${lamp(610, 408, 0.75)}${lamp(300, 480, 1.1)}${lamp(905, 440, 0.8)}
+    <path fill="var(--up-bg)" d="M0 512C300 500 520 516 760 508S1200 500 1440 512V520H0Z"/>
+  </svg>`;
+}
+
+const SCENES = { upsc: (next) => hillScene(next?.days), uppsc: riverScene, pgt: () => '' };
+
+/** Countdown as an object of the scene: milestone, sail or wall calendar. */
+function counter(look, next) {
+  const c = next
+    ? { label: next.label, big: next.days || 'आज', small: next.days ? 'दिन बाकी' : 'All the best' }
+    : look.rest;
+  return html`<div class="up-count ${typeof c.big === 'number' ? '' : 'word'}">
+    <div class="up-count-face"><div class="up-count-cap">${c.label}</div><b>${c.big}</b><span>${c.small}</span></div>
+    ${look.id === 'uppsc' ? html`<svg class="up-hull" viewBox="0 0 300 70" aria-hidden="true"><path fill="#7a3415" d="M6 10Q150 40 294 4Q270 62 200 64H96Q34 62 6 10Z"/><path fill="none" stroke="#f3b34c" stroke-width="5" d="M20 24Q150 50 282 19"/></svg>` : ''}
+  </div>`;
 }
 
 function testCard(e, st) {
@@ -76,49 +108,57 @@ function testCard(e, st) {
 }
 
 /**
- * Mounts the screen once and returns { update(ctx) }; `ctx` carries the test lists.
+ * Mounts a look once and returns { update(ctx) }; `ctx` carries the test lists.
  * Only the test area is redrawn on updates, so the scene does not restart.
+ * `looks` are all looks open to this student; with several, a switch is shown.
  */
-export function mountUpscHome(root, { uid, name }) {
+export function mountExamHome(root, { lookId, looks, uid, name, onLook }) {
   loadFonts();
+  const look = LOOKS[lookId];
   const t = now();
   const today = () => indiaDay(now());
-  const next = nextExam(t);
+  const next = nextExam(t, look.exams);
   const first = (name || '').split(' ')[0];
-  const prefKey = `portal.upsc.${uid}`;
+  const prefKey = `portal.${lookId}.${uid}`;
   const saved = readJSON(prefKey, null) || {};
-  const pref = { service: SERVICES.some((s) => s.id === saved.service) ? saved.service : 'IAS', days: saved.days && typeof saved.days === 'object' ? saved.days : {} };
-  let verse = verseOfDay(t);
+  const pref = {
+    service: look.posts.some((s) => s.id === saved.service) ? saved.service : look.posts[0].id,
+    days: saved.days && typeof saved.days === 'object' ? saved.days : {},
+  };
+  let verse = verseOfDay(look, t);
+  const current = next ? next.id : look.exams.length ? look.afterExams : '';
+  const board = lookId === 'pgt'; // the classroom writes the thought of the day on its blackboard
 
-  const current = next ? next.id : 'interview';
-  const stageDate = (id) => (id === next?.id ? `${dayMonth(next.date)}` : '');
+  const verseBox = html`<blockquote id="up-verse" aria-live="polite"></blockquote>
+    <button type="button" class="up-btn secondary" id="up-verse-next">${board ? 'Another thought' : 'Another verse'}</button>`;
 
   setHTML(root, html`
     <div class="up-dash">
+      ${looks.length > 1 ? html`<div class="up-switch"><div class="up-wrap">
+        <span id="up-switch-l">Home screen</span>
+        <div role="group" aria-labelledby="up-switch-l">${looks.map((id) => html`<button type="button" data-look="${id}" aria-pressed="${String(id === lookId)}">${LOOKS[id].name}</button>`)}</div>
+        <span class="up-switch-n">Your tests are the same on each.</span></div></div>` : ''}
       <section class="hero-band up-hero">
-        ${scene(next?.days)}
+        ${SCENES[lookId](next)}
         <div class="up-wrap up-hero-in">
           <div class="up-hello">
-            <h1>Keep climbing${first ? html`, ${first}` : ''}.</h1>
+            ${board ? html`<p class="up-board-top"><span>${new Intl.DateTimeFormat('hi-IN', { weekday: 'long', timeZone: 'Asia/Kolkata' }).format(new Date(t))}</span><span>${dayMonth(today())}</span></p>` : ''}
+            <h1>${look.hello(first ? `, ${first}` : '', new Date().getHours())}</h1>
             <p class="up-lede" id="up-lede"></p>
             <div id="up-cta"></div>
+            ${board ? html`<div class="up-thought"><h2>आज का विचार</h2>${verseBox}</div>` : ''}
           </div>
           <div class="up-plate-box">
             <div class="up-plate">
               <p class="up-plate-name">${name || 'Your name'}, <span id="up-svc"></span></p>
               <p class="up-plate-full" id="up-svc-full"></p>
             </div>
-            <div class="up-svcs" role="group" aria-label="Service on your nameplate">
-              ${SERVICES.map((s) => html`<button type="button" data-svc="${s.id}">${s.id}</button>`)}
+            <div class="up-svcs" role="group" aria-label="${board ? 'Subject' : 'Post'} on your nameplate">
+              ${look.posts.map((s) => html`<button type="button" data-svc="${s.id}">${s.id}</button>`)}
             </div>
             <p class="up-plate-note">This nameplate is waiting. Earn it.</p>
           </div>
-          <div class="up-stone">
-            <div class="up-stone-cap">${next ? next.label : 'LBSNAA'}</div>
-            ${next
-              ? next.days ? html`<b>${next.days}</b><span>दिन बाकी</span>` : html`<b>आज</b><span>All the best</span>`
-              : html`<b>मसूरी</b><span>Keep going</span>`}
-          </div>
+          ${counter(look, next)}
         </div>
       </section>
 
@@ -127,24 +167,24 @@ export function mountUpscHome(root, { uid, name }) {
         <section class="up-duty" id="up-duty" aria-label="Today's duty"></section>
       </div>
 
-      <section class="up-verse" aria-live="polite"><div class="up-wrap">
-        <blockquote id="up-verse"></blockquote>
-        <button type="button" class="up-btn secondary" id="up-verse-next">Another verse</button>
-      </div></section>
+      ${board ? '' : html`<section class="up-verse"><div class="up-wrap">${verseBox}</div></section>`}
 
       <section class="up-wrap up-road">
-        <h2>The road to Mussoorie</h2>
-        <ol>${STAGES.map((s) => html`<li class="${s.id === current ? 'now' : ''}">
+        <h2>${look.roadTitle}</h2>
+        <ol>${look.stages.map((s) => {
+          const exam = look.exams.find((e) => e.id === s.id && e.date >= today());
+          return html`<li class="${s.id === current ? 'now' : ''}">
           <span class="hi">${s.hi}</span><h3>${s.name}</h3>
-          ${stageDate(s.id) ? html`<p class="when">${stageDate(s.id)}</p>` : ''}
-          <p>${s.text}</p></li>`)}</ol>
+          ${exam ? html`<p class="when">${dayMonth(exam.date)}</p>` : ''}
+          <p>${s.text}</p></li>`; })}</ol>
       </section>
     </div>`);
+  $$('[data-look]', root).forEach((b) => { b.onclick = () => { if (b.dataset.look !== lookId) onLook(b.dataset.look); }; });
 
   // ── nameplate ──
   const drawService = () => {
-    const s = SERVICES.find((x) => x.id === pref.service);
-    $('#up-svc', root).textContent = s.id;
+    const s = look.posts.find((x) => x.id === pref.service);
+    $('#up-svc', root).textContent = s.suffix;
     $('#up-svc-full', root).textContent = s.full;
     $$('[data-svc]', root).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.svc === s.id)));
   };
@@ -153,10 +193,10 @@ export function mountUpscHome(root, { uid, name }) {
 
   // ── verse ──
   const drawVerse = () => {
-    const v = VERSES[verse];
+    const v = look.verses[verse];
     setHTML($('#up-verse', root), html`<p lang="hi">${v.lines[0]}<br>${v.lines[1]}</p><footer><cite lang="hi">${v.by}</cite><span>${v.note}</span></footer>`);
   };
-  $('#up-verse-next', root).onclick = () => { verse = (verse + 1) % VERSES.length; drawVerse(); };
+  $('#up-verse-next', root).onclick = () => { verse = (verse + 1) % look.verses.length; drawVerse(); };
   drawVerse();
 
   // ── daily duty ──
@@ -166,7 +206,7 @@ export function mountUpscHome(root, { uid, name }) {
     const streak = dutyStreak(pref.days, iso);
     setHTML($('#up-duty', root), html`
       <div class="up-duty-head"><h2>Today's duty</h2><p><b>${streak}</b> day streak</p></div>
-      <div>${DUTIES.map((d) => html`<label><input type="checkbox" data-duty="${d.id}" ${done.includes(d.id) ? 'checked' : ''}><span>${d.label}</span></label>`)}</div>
+      <div>${look.duties.map((d) => html`<label><input type="checkbox" data-duty="${d.id}" ${done.includes(d.id) ? 'checked' : ''}><span>${d.label}</span></label>`)}</div>
       <div class="up-days" role="img" aria-label="${dutyHistory(pref.days, iso).filter((x) => x.ok).length} of the last 14 days completed">
         ${dutyHistory(pref.days, iso).map((x) => html`<i class="${x.ok ? 'ok' : x.done ? 'some' : ''}"></i>`)}</div>
       <p class="up-meta">${done.length >= DUTY_MIN ? 'Today counts. Well done.' : `Tick ${DUTY_MIN - done.length} more to make today count.`} Last 14 days, saved on this device.</p>`);

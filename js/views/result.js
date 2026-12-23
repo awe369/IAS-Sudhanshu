@@ -2,7 +2,7 @@ import { session } from '../session.js';
 import { getExam, getReview, getAttempt, getQuestions, getPaperMeta, loadPaperBytes } from '../db.js';
 import { mountPdfViewer } from '../pdfviewer.js';
 import { drivePreviewUrl } from '../parser.js';
-import { scoreAttempt } from '../scoring.js';
+import { scoreAttempt, sectionBreakdown, negativeReport } from '../scoring.js';
 import { OPTION_KEYS } from '../config.js';
 import { langAvail, resolveLang, stemView, optView, hasOption, expView, LANG_LABEL } from '../lang.js';
 import { html, setHTML, $, $$, fmtNum, fmtDateTime, logError, fmtMarking, readJSON, writeJSON,
@@ -40,6 +40,36 @@ export async function renderResult(root, { id }) {
   const skipped = mine?.unattempted ?? calc?.unattempted ?? 0;
   const accuracy = correct + wrong ? Math.round((correct / (correct + wrong)) * 1000) / 10 : null;
   const top = rows[0]?.score;
+
+  const neg = attempt && exam.marksWrong > 0
+    ? negativeReport(key && exam.mode === 'cbt' ? sectionBreakdown(questions, key, attempt.answers) : [], wrong, exam.marksCorrect, exam.marksWrong) : null;
+  function negativeCard() {
+    if (!neg) return '';
+    if (!wrong) return html`<div class="card card-pad mt-3"><h3>Negative marking</h3><p class="muted-strong mt-1">No wrong answers, so you lost nothing.</p></div>`;
+    const clean = score + neg.lost;
+    const cleanRank = rows.filter((r) => r.uid !== uid && r.score > clean + 0.005).length + 1;
+    const worst = neg.sections[0];
+    const losing = neg.sections.filter((s) => s.net < 0);
+    return html`
+      <div class="card mt-3" id="neg">
+        <div class="card-head"><h3>What wrong answers cost you</h3><span class="small muted">−${exam.marksWrong} each</span></div>
+        <div class="card-body">
+          <div class="neg-sum">
+            <div><b class="neg-lost">−${fmtNum(neg.lost)}</b><span>marks lost on ${wrong} wrong</span></div>
+            <div><b>${fmtNum(score)} → ${fmtNum(clean)}</b><span>score if you had left them blank</span></div>
+            ${mine && cleanRank < mine.rank ? html`<div><b>#${mine.rank} → #${cleanRank}</b><span>rank with that score</span></div>` : ''}
+          </div>
+          ${neg.sections.length ? html`
+            <p class="muted-strong mt-3">${losing.length
+              ? html`<strong>${losing.map((s) => s.name).join(', ')}</strong>: here wrong answers took more marks than right ones earned. Attempt only what you are sure of.`
+              : html`Costliest subject: <strong>${worst.name}</strong>, −${fmtNum(worst.lost)} marks. You still gained overall there.`}</p>
+            <div class="table-wrap mt-2"><table class="table"><thead><tr><th>Subject</th><th class="num">Correct</th><th class="num">Wrong</th><th class="num">Marks lost</th><th class="num">Net marks</th></tr></thead>
+              <tbody>${neg.sections.map((s) => html`<tr><td><strong>${s.name}</strong></td><td class="num">${s.correct}</td><td class="num">${s.wrong}</td><td class="num neg-lost">−${fmtNum(s.lost)}</td>
+                <td class="num ${s.net < 0 ? 'neg-lost' : ''}">${s.net < 0 ? `−${fmtNum(-s.net)}` : fmtNum(s.net)}</td></tr>`)}</tbody></table></div>` : ''}
+          <p class="small muted-strong mt-2">With this marking an attempt pays off only when you are right more than ${neg.breakEven}% of the time.</p>
+        </div>
+      </div>`;
+  }
 
   let filter = 'all';
   const split = exam.mode === 'omr' && !!key && !!attempt; // PDF test: show the paper beside the review
@@ -118,6 +148,7 @@ export async function renderResult(root, { id }) {
               ${top != null && score != null ? html`<p class="small muted mt-2">Topper scored ${fmtNum(top)}. ${score >= top ? 'That is you — well done! 🏆' : `You are ${fmtNum(top - score)} marks behind.`}</p>` : ''}
             </div>
           </div>` : html`<div class="alert info">You did not attempt this test, so only the rank list is shown.</div>`}
+        ${attempt ? negativeCard() : ''}
 
         <div class="section-title mt-4">Rank list</div>
         <div class="card">

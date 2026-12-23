@@ -18,7 +18,7 @@ export const firebaseConfig = {
 export const APP = {
   name: 'Pariksha Hall',
   tagline: 'Online mock tests',
-  version: '2.9.1',
+  version: '3.0.0',
 };
 
 // Late answers accepted by the server after a deadline. Keep equal to grace() in firestore.rules.
@@ -31,11 +31,16 @@ export const PDF_MAX_BYTES = 20 * 1024 * 1024;
 export const MAX_QUESTIONS = 300;
 export const OPTION_KEYS = ['a', 'b', 'c', 'd'];
 
-// Countdown on the UPSC home screen (dates from the UPSC 2027 calendar). Update every year.
-export const UPSC_EXAMS = [
-  { id: 'prelims', label: 'Prelims 2027', date: '2027-05-23' },
-  { id: 'mains', label: 'Mains 2027', date: '2027-08-20' },
-];
+// Countdown on the exam home screens. Update when a new calendar comes out.
+// ids: upsc/uppsc → prelims, mains; pgt → written. An empty list shows "date awaited".
+export const EXAM_DATES = {
+  upsc: [ // UPSC 2027 calendar
+    { id: 'prelims', label: 'Prelims 2027', date: '2027-05-23' },
+    { id: 'mains', label: 'Mains 2027', date: '2027-08-20' },
+  ],
+  uppsc: [], // UPPSC 2027 calendar not published yet (Dec 2026)
+  pgt: [], // 2026 exam is over, next one not announced (Dec 2026)
+};
 
 export const MARKING_PRESETS = [
   { id: 'upsc-gs', label: 'UPSC GS (+2, −0.66)', correct: 2, wrong: 0.66 },

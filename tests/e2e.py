@@ -162,6 +162,13 @@ def run(p):
     expect(page.locator('.tag-bar [data-tag="Night"]')).to_have_count(0)
     expect(page.locator('tr', has_text='Priya Singh')).to_contain_text('PGT')
 
+    step('Mistake notebook is switched on for Ravi only')
+    page.locator('tr', has_text='Ravi Kumar').locator('[data-ua="notebook"]').click()
+    expect(page.locator('tr', has_text='Ravi Kumar').locator('[role="switch"]')).to_have_attribute('aria-checked', 'true')
+    page.goto(BASE + '#/dashboard')
+    expect(page.locator('body')).to_have_class(re.compile('ivory'))   # no exam tag → normal home
+    expect(page.locator('#nav')).not_to_contain_text('My mistakes')
+
     step('Create CBT test for UPSC group only')
     page.goto(BASE + '#/admin/exams/new')
     page.fill('#title', 'UPSC Prelims Mock 01 — Polity')
@@ -272,8 +279,9 @@ Q4. Fundamental Duties were added by which amendment?
     shot(page, '09-dashboard')
 
     step('Ravi (UPSC) gets the UPSC home: nameplate, countdown, daily duty')
-    expect(page.locator('body')).to_have_class(re.compile('upsc'))
-    expect(page.locator('.up-stone')).to_be_visible()
+    expect(page.locator('body')).to_have_class(re.compile('look-upsc'))
+    expect(page.locator('.up-switch')).to_have_count(0)
+    expect(page.locator('.up-count')).to_be_visible()
     page.click('[data-svc="IPS"]')
     expect(page.locator('.up-plate')).to_contain_text('Ravi Kumar, IPS')
     for d in ('news', 'book', 'mcq'):
@@ -354,7 +362,10 @@ Q4. Fundamental Duties were added by which amendment?
     step('Priya writes the OMR test')
     google_login(page, 'priya@example.com', 'Priya Singh')
     expect(page.locator('.exam-card')).to_have_count(1)
-    expect(page.locator('body')).to_have_class(re.compile('ivory'))   # no UPSC tag → normal home
+    expect(page.locator('body')).to_have_class(re.compile('look-pgt'))
+    expect(page.locator('#nav')).not_to_contain_text('My mistakes')
+    page.goto(BASE + '#/mistakes')                                    # not allowed → sent home
+    expect(page).to_have_url(re.compile('#/dashboard$'))
     expect(page.locator('.exam-card')).to_contain_text('PGT Hindi Mock')
     page.click('text=Start test')
     page.check('#agree')
@@ -412,13 +423,28 @@ Q4. Fundamental Duties were added by which amendment?
     expect(page.locator('#q-preview')).to_contain_text('कितना है')
     page.fill('#start', local_dt(60))
     page.fill('#dur', '10')
-    page.click('.chip[data-pg="UPSC"]')
-    page.click('#p-all')
+    page.click('[data-gtoggle="UPSC"]')
+    expect(page.locator('#people strong').first).to_have_text('1 selected')
     page.click('#save-pub')
     expect(page.locator('h1', has_text='Quick Check')).to_be_visible()
     quick_id = page.url.split('/admin/exams/')[1]
     page.click('[data-act="extend"][data-min="5"]')
     expect(page.locator('.stat .hint').first).to_contain_text('15m')
+
+    step('A student tagged UPSC later gets the test by herself')
+    expect(page.locator('.stat .value').nth(1)).to_have_text('1')
+    page.click('#nav >> text=Students')
+    page.locator('tr', has_text='Priya Singh').locator('[data-ua="tags"]').click()
+    page.click('.modal [data-tp="UPSC"]')
+    page.click('.modal [data-tp="UPPSC"]')
+    expect(page.locator('.modal [data-tp-note]')).to_contain_text('PGT opens first')
+    page.locator('.modal').get_by_role('button', name='Save tags').click()
+    shot(page, '16b-students')
+    page.goto(BASE + f'#/admin/exams/{quick_id}')
+    expect(page.locator('.stat .value').nth(1)).to_have_text('2')
+    page.goto(BASE + f'#/admin/exams/{cbt_id}')                       # does not follow the tag
+    expect(page.locator('h1', has_text='UPSC Prelims Mock 01')).to_be_visible()
+    expect(page.locator('.stat .value').nth(1)).to_have_text('1')
 
     step('Tests list')
     page.goto(BASE + '#/admin/exams')
@@ -434,6 +460,8 @@ Q4. Fundamental Duties were added by which amendment?
     page.click('text=View result')
     expect(page.locator('.score-hero')).to_contain_text('3.34')
     expect(page.locator('.score-hero')).to_contain_text('Rank 1 of 1')
+    expect(page.locator('#neg')).to_contain_text('−0.66')
+    expect(page.locator('#neg')).to_contain_text('3.34 → 4')
     expect(page.locator('.review-item')).to_have_count(4)
     page.click('[data-f="wrong"]')
     expect(page.locator('.review-item')).to_have_count(1)
@@ -441,6 +469,28 @@ Q4. Fundamental Duties were added by which amendment?
     shot(page, '17-result')
     page.evaluate('window.scrollTo(0, 900)')
     shot(page, '18-result-review')
+    step('Ravi works through My mistakes')
+    page.click('#nav >> text=My mistakes')
+    expect(page.locator('.mk-list > div')).to_have_count(1)
+    expect(page.locator('#mk-start')).to_be_disabled()                # returns tomorrow, not today
+    page.evaluate("(id) => window.__fake.ageAttempt(id, 'u_ravi_example_com', 2)", cbt_id)
+    page.reload()
+    page.click('#mk-start')
+    page.click('[data-pick="b"]')
+    expect(page.locator('#mk-card')).to_contain_text('Right.')
+    shot(page, '23-mistake-card')
+    page.click('#mk-next')
+    expect(page.locator('h1')).to_have_text('1 of 1 right')
+    page.click('#mk-back')
+    expect(page.locator('.mk-dots i.on')).to_have_count(1)
+    shot(page, '24-mistakes')
+    page.evaluate("localStorage.removeItem('portal.mistakes.u_ravi_example_com')")   # like another device
+    page.reload()
+    expect(page.locator('.mk-dots i.on')).to_have_count(1)
+    page.evaluate("window.__fake.setUser('u_ravi_example_com', { mistakes: false })")   # admin switches it off meanwhile
+    expect(page).to_have_url(re.compile('#/dashboard$'))
+    expect(page.locator('#nav')).not_to_contain_text('My mistakes')
+
     step('Ravi opens My progress')
     page.click('#nav >> text=My progress')
     expect(page.locator('h1')).to_have_text('My progress')
@@ -484,8 +534,27 @@ Q4. Fundamental Duties were added by which amendment?
     assert '"status":"submitted"' in att and '"autoSubmitted":true' in att and '"0":"b"' in att, att
     sign_out(page)
 
-    step('Priya result (OMR)')
+    step('Priya has three exam tags: switches between home screens')
     google_login(page, 'priya@example.com', 'Priya Singh')
+    expect(page.locator('body')).to_have_class(re.compile('look-pgt'))
+    page.click('[data-tab="past"]')
+    expect(page.locator('.exam-card', has_text='Quick Check')).to_have_count(1)
+    for look in ('pgt', 'uppsc', 'upsc'):
+        if look != 'pgt':
+            page.click(f'[data-look="{look}"]')
+        expect(page.locator('body')).to_have_class(re.compile(f'look-{look}'))
+        for w in (360, 390, 768, 1024, 1366):
+            page.set_viewport_size({'width': w, 'height': 860})
+            over = page.evaluate('document.documentElement.scrollWidth - innerWidth')
+            assert over <= 0, f'{look}: sideways scroll at {w}: {over}'
+            if w in (390, 1366):
+                page.wait_for_timeout(900)
+                page.screenshot(path=os.path.join(args.shots, f'25-{look}-{w}.png'), full_page=True)
+    page.click('[data-look="uppsc"]')
+    page.reload()
+    expect(page.locator('body')).to_have_class(re.compile('look-uppsc'))   # choice is remembered
+
+    step('Priya result (OMR)')
     page.goto(BASE + f'#/result/{omr_id}')
     expect(page.locator('.score-hero')).to_contain_text('4')
     expect(page.locator('#rv-paper canvas').first).to_be_visible(timeout=20000)

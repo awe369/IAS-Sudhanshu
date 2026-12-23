@@ -65,6 +65,21 @@ export function sectionBreakdown(items, key, answers) {
   return [...out.values()];
 }
 
+/**
+ * What wrong answers cost. sections: from sectionBreakdown (may be empty for PDF tests).
+ * net = marks earned minus marks lost; below 0 the attempts there cost more than they gave.
+ */
+export function negativeReport(sections, wrong, marksCorrect, marksWrong) {
+  return {
+    lost: round2(wrong * marksWrong),
+    breakEven: Math.ceil((marksWrong / (marksCorrect + marksWrong)) * 100),
+    sections: sections.map((s) => ({
+      name: s.name, correct: s.correct, wrong: s.wrong,
+      lost: round2(s.wrong * marksWrong), net: round2(s.correct * marksCorrect - s.wrong * marksWrong),
+    })).filter((s) => s.wrong).sort((a, b) => b.lost - a.lost || a.net - b.net),
+  };
+}
+
 /** Merge many per-test section lists into one, weakest accuracy first. */
 export function mergeSections(lists) {
   const m = new Map();

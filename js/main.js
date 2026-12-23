@@ -4,15 +4,17 @@
 import { auth, onAuthStateChanged, signOut } from './firebase.js';
 import { session, setSession, onSession } from './session.js';
 import {
-  ensureUserProfile, watchUser, measureClockOffset, isAdminEmail, watchAllUsers,
+  ensureUserProfile, watchUser, measureClockOffset, isAdminEmail, watchAllUsers, watchAllExams, addToExam,
 } from './db.js';
 import {
-  html, setHTML, $, toast, friendlyError, logError, setClockOffset, initials, store,
+  html, setHTML, $, toast, friendlyError, logError, setClockOffset, initials, store, now, debounce,
 } from './util.js';
 import { tagLabel } from './tags.js';
+import { autoAssignPlan } from './autoassign.js';
 import { renderLogin, takePendingName, renderAccountStatus } from './views/auth.js';
 import { renderDashboard } from './views/dashboard.js';
 import { renderProgress } from './views/progress.js';
+import { renderMistakes } from './views/mistakes.js';
 import { renderRunner } from './views/runner.js';
 import { renderResult } from './views/result.js';
 import { renderAdminHome, renderAdminUsers } from './views/admin-users.js';
@@ -29,6 +31,8 @@ const ROUTES = [
   { path: '/account', access: 'any', view: renderAccountStatus },
   { path: '/dashboard', access: 'member', view: renderDashboard, nav: 'dashboard' },
   { path: '/progress', access: 'member', view: renderProgress, nav: 'progress' },
+  // only for students the admin has allowed; everyone else never sees it
+  { path: '/mistakes', access: 'member', view: renderMistakes, nav: 'mistakes', needs: 'mistakes' },
   { path: '/exam/:id', access: 'member', view: renderRunner, fullscreen: true },
   { path: '/result/:id', access: 'member', view: renderResult, nav: 'dashboard' },
   { path: '/admin', access: 'admin', view: renderAdminHome, nav: 'admin' },
@@ -82,6 +86,7 @@ async function route() {
   if (r.access === 'public' && signedIn) return go(approved ? homePath() : '/account');
   if (r.access === 'member' && !approved) return go('/account');
   if (r.access === 'admin' && !session.isAdmin) return go(approved ? '/dashboard' : '/account');
+  if (r.needs && !session.profile?.[r.needs]) return go(homePath());
   if (r.path === '/account' && approved) return go(homePath());
 
   const token = ++renderToken;
@@ -126,6 +131,7 @@ function renderNotFound() {
 // ── top bar ──────────────────────────────────────────────────────────────────
 let pendingCount = 0;
 let pendingUnsub = null;
+let assignUnsub = null;
 
 function renderTopbar(active) {
   const nav = $('#nav');
@@ -144,6 +150,7 @@ function renderTopbar(active) {
     links.push(['dashboard', '#/dashboard', 'My tests']);
     links.push(['progress', '#/progress', 'My progress']);
   }
+  if (approved && profile?.mistakes) links.push(['mistakes', '#/mistakes', 'My mistakes']);
   setHTML(nav, html`${links.map(([k, href, label, count]) => html`
     <a href="${href}" class="${k === active ? 'active' : ''}">${label}${count ? html`<span class="count">${count}</span>` : ''}</a>`)}`);
   const name = profile?.name || user.displayName || user.email;
@@ -193,7 +200,23 @@ let profileUnsub = null;
 function resetWatchers() {
   if (profileUnsub) { profileUnsub(); profileUnsub = null; }
   if (pendingUnsub) { pendingUnsub(); pendingUnsub = null; }
+  if (assignUnsub) { assignUnsub(); assignUnsub = null; }
   pendingCount = 0;
+}
+
+/** While the admin is signed in: give tests that follow a tag to students who got the tag later. */
+function startAutoAssign() {
+  let users = null;
+  let exams = null;
+  const sync = debounce(async () => {
+    if (!users || !exams) return;
+    for (const { exam, uids } of autoAssignPlan(exams, users, now())) {
+      try { await addToExam(exam, uids); } catch (err) { logError('auto-assign', err); toast(`“${exam.title}” could not be given to newly tagged students. Reload to try again.`, 'error', 7000); }
+    }
+  }, 300);
+  const u1 = watchAllUsers((u) => { users = u; sync(); });
+  const u2 = watchAllExams((e) => { exams = e; sync(); });
+  return () => { sync.cancel(); u1(); u2(); };
 }
 
 onAuthStateChanged(auth, async (user) => {
@@ -233,6 +256,7 @@ onAuthStateChanged(auth, async (user) => {
       return;
     }
     const before = session.profile?.status;
+    const hadMistakes = session.profile?.mistakes;
     setSession({ profile: p });
     if (first) { first = false; return; }
     if (before !== p.status) {
@@ -240,11 +264,14 @@ onAuthStateChanged(auth, async (user) => {
       if (p.status === 'blocked') toast('Your access has been removed by the admin.', 'warn', 6000);
       route();
     } else {
-      renderTopbar(matchRoute(currentPath())?.route.nav);
+      const cur = matchRoute(currentPath())?.route;
+      if (cur?.needs && hadMistakes !== p.mistakes) route();
+      else renderTopbar(cur?.nav);
     }
   });
 
   if (isAdmin) {
+    assignUnsub = startAutoAssign();
     pendingUnsub = watchAllUsers((users) => {
       const n = users.filter((u) => u.status === 'pending').length;
       if (n !== pendingCount) {

@@ -1,6 +1,7 @@
 import { watchAllExams, examPhase } from '../db.js';
 import { html, setHTML, $$, fmtDateTime, fmtDuration, plural, toast, friendlyError, fmtMarking,
 } from '../util.js';
+import { tagLabel } from '../tags.js';
 
 export function phaseBadge(e) {
   const p = examPhase(e);
@@ -32,7 +33,8 @@ export async function renderAdminExams(root) {
             <tbody>${list.map((e) => html`
               <tr>
                 <td><a href="#/admin/exams/${e.id}" style="font-weight:700;color:var(--text)">${e.title}</a>
-                  <div class="small muted">${plural(e.questionCount, 'question')} · ${fmtMarking(e.marksCorrect, e.marksWrong)}</div></td>
+                  <div class="small muted">${plural(e.questionCount, 'question')} · ${fmtMarking(e.marksCorrect, e.marksWrong)}</div>
+                  ${e.autoTags.length ? html`<div class="tag-row mt-1">${e.autoTags.map(tagLabel)}</div>` : ''}</td>
                 <td class="small">${e.mode === 'omr' ? 'PDF + OMR' : 'Online (CBT)'}</td>
                 <td class="small nowrap">${fmtDateTime(e.startAt)}<div class="muted">${fmtDuration(e.durationMin * 60000)}</div></td>
                 <td class="num">${e.allowedUids.length}</td>

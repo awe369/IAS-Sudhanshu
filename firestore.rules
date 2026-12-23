@@ -88,6 +88,21 @@ service cloud.firestore {
       );
 
       allow delete: if isAdmin();
+
+      // Mistake notebook: only while the admin has switched it on for the student.
+      function notebookOpen() {
+        return signedIn() && request.auth.uid == uid && isApproved()
+          && get(userPath()).data.get('mistakes', false) == true;
+      }
+      match /study/mistakes {
+        allow read: if isAdmin() || notebookOpen();
+        allow create, update: if notebookOpen()
+          && request.resource.data.keys().hasOnly(['items', 'updatedAt'])
+          && request.resource.data.items is map
+          && request.resource.data.items.size() <= 5000
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if isAdmin();
+      }
     }
 
     // ── exams ────────────────────────────────────────────────────────────────

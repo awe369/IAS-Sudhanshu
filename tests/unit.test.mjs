@@ -376,7 +376,10 @@ test('adoptRemote keeps answers edited on this device and handles clears', async
 
 // ── tags ─────────────────────────────────────────────────────────────────────
 const tags = await import('../js/tags.js');
-const upsc = await import('../js/upsc.js');
+const upsc = await import('../js/looks.js');
+const { EXAM_DATES } = await import('../js/config.js');
+const auto = await import('../js/autoassign.js');
+const mk = await import('../js/mistakes.js');
 
 test('tags: cleaned, de-duplicated without case, first one mirrored to group', () => {
   assert.deepEqual(tags.tagPatch(['  UPSC  ', 'upsc', '', 'Bhaiya,  batch']), { tags: ['UPSC', 'Bhaiya batch'], group: 'UPSC' });
@@ -385,10 +388,16 @@ test('tags: cleaned, de-duplicated without case, first one mirrored to group', (
   assert.deepEqual(tags.withoutTag(['UPSC', 'PGT'], 'upsc'), ['PGT']);
 });
 
-test('tags: UPSC look is given to UPSC tags only', () => {
-  for (const t of ['UPSC', 'upsc', 'UPSC 2027', 'UPSC-Prelims']) assert.equal(tags.isUpsc([t]), true, t);
-  for (const t of ['UPPSC', 'PGT', 'UPSCA', 'non UPSC']) assert.equal(tags.isUpsc([t]), false, t);
-  assert.equal(tags.isUpsc(undefined), false);
+test('looks: each exam tag opens its own home; several tags keep tag order', () => {
+  for (const t of ['UPSC', 'upsc', 'UPSC 2027', 'UPSC-Prelims']) assert.deepEqual(upsc.looksFor([t]), ['upsc'], t);
+  for (const t of ['UPPSC', 'UPPCS 2027', 'UP PCS']) assert.deepEqual(upsc.looksFor([t]), ['uppsc'], t);
+  for (const t of ['PGT', 'pgt Hindi']) assert.deepEqual(upsc.looksFor([t]), ['pgt'], t);
+  for (const t of ['UPSCA', 'non UPSC', 'TGT']) assert.deepEqual(upsc.looksFor([t]), [], t);
+  assert.deepEqual(upsc.looksFor(['Morning', 'UPPSC', 'UPSC', 'UPSC 2027']), ['uppsc', 'upsc']);
+  assert.deepEqual(upsc.looksFor(undefined), []);
+  assert.equal(upsc.pickLook(['uppsc', 'upsc'], 'upsc'), 'upsc');
+  assert.equal(upsc.pickLook(['uppsc'], 'upsc'), 'uppsc'); // the chosen tag was taken away
+  assert.equal(upsc.pickLook([], 'upsc'), '');
 });
 
 test('tags: counts per tag', () => {
@@ -398,11 +407,11 @@ test('tags: counts per tag', () => {
 
 test('upsc: countdown uses the Indian calendar day and moves to the next exam', () => {
   const at = (s) => Date.parse(s);
-  assert.deepEqual([upsc.nextExam(at('2026-12-23T10:00:00Z')).id, upsc.nextExam(at('2026-12-23T10:00:00Z')).days], ['prelims', 151]);
-  assert.equal(upsc.nextExam(at('2026-12-23T19:00:00Z')).days, 150); // already the 24th in India
-  assert.equal(upsc.nextExam(at('2027-05-23T05:00:00Z')).days, 0);
-  assert.equal(upsc.nextExam(at('2027-05-24T05:00:00Z')).id, 'mains');
-  assert.equal(upsc.nextExam(at('2027-09-01T05:00:00Z')), null);
+  assert.deepEqual([upsc.nextExam(at('2026-12-23T10:00:00Z'), EXAM_DATES.upsc).id, upsc.nextExam(at('2026-12-23T10:00:00Z'), EXAM_DATES.upsc).days], ['prelims', 151]);
+  assert.equal(upsc.nextExam(at('2026-12-23T19:00:00Z'), EXAM_DATES.upsc).days, 150); // already the 24th in India
+  assert.equal(upsc.nextExam(at('2027-05-23T05:00:00Z'), EXAM_DATES.upsc).days, 0);
+  assert.equal(upsc.nextExam(at('2027-05-24T05:00:00Z'), EXAM_DATES.upsc).id, 'mains');
+  assert.equal(upsc.nextExam(at('2027-09-01T05:00:00Z'), EXAM_DATES.upsc), null);
 });
 
 test('upsc: duty streak needs 3 ticks a day; an unfinished today does not break it', () => {
@@ -419,4 +428,49 @@ test('names: first letter of every word is capital, the rest is untouched', asyn
   assert.equal(capName('s.k. McDonald'), 'S.K. McDonald');
   assert.equal(capName('रवि कुमार'), 'रवि कुमार');
   assert.equal(capName(undefined), '');
+});
+
+test('auto-assign: only adds approved, tagged, not-unticked students to tests that have not ended', () => {
+  const ex = (o) => ({ id: 'e', status: 'published', endAt: 100, autoTags: ['UPSC'], autoExclude: [], allowedUids: ['a'], visibleTo: ['a'], ...o });
+  const users = [
+    { uid: 'a', status: 'approved', tags: ['UPSC'] }, { uid: 'b', status: 'approved', tags: ['upsc', 'PGT'] },
+    { uid: 'c', status: 'pending', tags: ['UPSC'] }, { uid: 'd', status: 'approved', tags: ['PGT'] },
+  ];
+  const plan = (e, t = 50) => auto.autoAssignPlan([e], users, t).map((x) => x.uids);
+  assert.deepEqual(plan(ex()), [['b']]);
+  assert.deepEqual(plan(ex({ autoExclude: ['b'] })), []);
+  assert.deepEqual(plan(ex(), 100), []);
+  assert.deepEqual(plan(ex({ autoTags: [] })), []);
+  assert.deepEqual(plan(ex({ allowedUids: ['a', 'b'] })), [['b']]); // published but not visible yet
+  assert.deepEqual(plan(ex({ status: 'draft', allowedUids: ['a', 'b'], visibleTo: [] })), []);
+});
+
+test('mistakes: only wrong answers with a visible key are collected', () => {
+  const a = {
+    exam: { id: 'x', title: 'T' }, questions: [{ section: 'Polity' }, {}, {}, {}],
+    solutions: { answers: ['a', 'b', null, 'd'] }, attempt: { answers: { 0: 'b', 1: 'b', 2: 'c' }, submittedAt: Date.parse('2027-01-01T10:00:00Z') },
+  };
+  const out = mk.collectMistakes(a);
+  assert.deepEqual(out.map((e) => [e.id, e.section, e.mine, e.answer, e.firstDue]), [['x_0', 'Polity', 'b', 'a', '2027-01-02']]);
+  assert.deepEqual(mk.collectMistakes({ ...a, solutions: { answers: ['a'], hidden: true } }), []);
+});
+
+test('mistakes: 1, 7, 21 days; third right answer clears; a wrong one restarts', () => {
+  let s = mk.stateOf({ firstDue: '2027-01-02' });
+  assert.equal(mk.isDue(s, '2027-01-01'), false);
+  assert.equal(mk.isDue(s, '2027-01-02'), true);
+  s = mk.afterAnswer(s, true, '2027-01-02'); assert.deepEqual(s, { s: 1, d: '2027-01-09' });
+  assert.deepEqual(mk.afterAnswer(s, false, '2027-01-09'), { s: 0, d: '2027-01-10' });
+  s = mk.afterAnswer(s, true, '2027-01-09'); assert.deepEqual(s, { s: 2, d: '2027-01-30' });
+  s = mk.afterAnswer(s, true, '2027-01-30'); assert.equal(s.s, mk.CLEARED);
+  assert.equal(mk.isDue(s, '2030-01-01'), false);
+  assert.deepEqual(mk.mergeProgress({ q: { s: 1, t: 5 } }, { q: { s: 2, t: 9 }, r: { s: 1, t: 1 } }), { q: { s: 2, t: 9 }, r: { s: 1, t: 1 } });
+});
+
+test('negative marking: cost per subject, dearest first', async () => {
+  const { negativeReport } = await import('../js/scoring.js');
+  const r = negativeReport([{ name: 'P', correct: 5, wrong: 1 }, { name: 'H', correct: 1, wrong: 4 }, { name: 'G', correct: 2, wrong: 0 }], 5, 2, 0.66);
+  assert.equal(r.lost, 3.3);
+  assert.equal(r.breakEven, 25);
+  assert.deepEqual(r.sections.map((s) => [s.name, s.lost, s.net]), [['H', 2.64, -0.64], ['P', 0.66, 9.34]]);
 });

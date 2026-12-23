@@ -1,20 +1,26 @@
 import { session, onSession } from '../session.js';
 import { watchMyExams, getAttempt, examPhase, attemptDeadline } from '../db.js';
 import {
-  html, setHTML, $$, now, fmtDateTime, fmtDuration, fmtCountdown, friendlyError, logError, plural, fmtMarking,
+  html, setHTML, $$, now, fmtDateTime, fmtDuration, fmtCountdown, friendlyError, logError, plural, fmtMarking, readJSON, writeJSON,
 } from '../util.js';
-import { isUpsc } from '../tags.js';
-import { mountUpscHome } from './upsc-home.js';
+import { looksFor, pickLook } from '../looks.js';
+import { mountExamHome } from './exam-home.js';
 
 export async function renderDashboard(root) {
   const uid = session.user.uid;
-  // Students tagged UPSC get their own home screen; everyone else sees the Ivory one.
-  let upsc = isUpsc(session.profile?.tags);
-  let home = null; // mounted UPSC screen
-  const syncLook = () => {
-    document.body.classList.toggle('upsc', upsc);
-    document.body.classList.toggle('ivory', !upsc);
-  };
+  // UPSC, UPPSC and PGT tags open their own home screen; everyone else sees the Ivory one.
+  // With several such tags the student can switch, and the choice is remembered here.
+  const lookKey = `portal.look.${uid}`;
+  let looks = looksFor(session.profile?.tags);
+  let look = pickLook(looks, readJSON(lookKey));
+  let home = null; // mounted exam home
+  const setLook = (id) => { look = id; home = null; syncLook(); };
+  function syncLook() {
+    const b = document.body.classList;
+    [...b].filter((c) => c.startsWith('look')).forEach((c) => b.remove(c));
+    if (look) b.add('look', `look-${look}`);
+    b.toggle('ivory', !look);
+  }
   syncLook();
   let exams = null;
   let error = null;
@@ -90,8 +96,11 @@ export async function renderDashboard(root) {
     const active = decorated.filter((x) => !x.st.done).sort((a, b) => a.e.startAt - b.e.startAt);
     const past = decorated.filter((x) => x.st.done).sort((a, b) => b.e.startAt - a.e.startAt);
     const liveCount = active.filter((x) => x.st.phase === 'live').length;
-    if (upsc) {
-      home ||= mountUpscHome(root, { uid, name: session.profile?.name || '' });
+    if (look) {
+      home ||= mountExamHome(root, {
+        lookId: look, looks, uid, name: session.profile?.name || '',
+        onLook: (id) => { writeJSON(lookKey, id); setLook(id); draw(); $$('[data-look]', root).find((x) => x.dataset.look === id)?.focus(); },
+      });
       home.update({ active, past, tab, setTab: (t) => { tab = t; draw(); } });
       return;
     }
@@ -143,15 +152,14 @@ export async function renderDashboard(root) {
 
   // the admin may add or remove the tag while this page is open
   const offSession = onSession((s) => {
-    const next = isUpsc(s.profile?.tags);
-    if (next === upsc) return;
-    upsc = next;
-    home = null;
-    syncLook();
+    const next = looksFor(s.profile?.tags);
+    if (next.join() === looks.join()) return;
+    looks = next;
+    setLook(pickLook(looks, readJSON(lookKey)));
     draw();
   });
 
-  return () => { unsub(); offSession(); clearInterval(tick); document.body.classList.remove('ivory', 'upsc'); };
+  return () => { unsub(); offSession(); clearInterval(tick); look = ''; syncLook(); document.body.classList.remove('ivory'); };
 }
 
 function greeting() {

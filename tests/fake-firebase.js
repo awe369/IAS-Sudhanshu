@@ -26,6 +26,7 @@ const ST = { __serverTimestamp: true };
 export const serverTimestamp = () => ST;
 const DEL = { __deleteField: true };
 export const deleteField = () => DEL;
+export const arrayUnion = (...items) => ({ __union: items });
 
 function encode(v) {
   if (v instanceof Timestamp) return { __ts: v.toMillis() };
@@ -113,6 +114,11 @@ function check(op, path, next) {
   const u = me();
   if (!u) throw err('permission-denied');
   const p = path.split('/');
+  if (p[0] === 'users' && p[2] === 'study') {
+    if (isAdmin()) return;
+    if (p[1] !== u.uid || getRaw(`users/${u.uid}`)?.mistakes !== true) throw err('permission-denied');
+    return;
+  }
   if (p[0] === 'users') {
     if (op === 'read' && !isAdmin() && p[1] !== u.uid) throw err('permission-denied');
     if (op === 'list' && !isAdmin()) throw err('permission-denied');
@@ -120,7 +126,7 @@ function check(op, path, next) {
       if (p[1] !== u.uid) throw err('permission-denied');
       const cur = getRaw(path);
       if (!cur && next?.status !== 'pending') throw err('permission-denied');
-      if (cur && next && (next.status !== cur.status || next.group !== cur.group || JSON.stringify(next.tags) !== JSON.stringify(cur.tags))) throw err('permission-denied');
+      if (cur && next && (next.status !== cur.status || next.group !== cur.group || next.mistakes !== cur.mistakes || JSON.stringify(next.tags) !== JSON.stringify(cur.tags))) throw err('permission-denied');
     }
     return;
   }
@@ -178,6 +184,7 @@ export async function updateDoc(ref, patch) {
   const next = { ...cur };
   const resolved = resolveServer(patch, Date.now());
   Object.keys(resolved).forEach((k) => {
+    if (resolved[k]?.__union) { next[k] = [...new Set([...(cur[k] || []), ...resolved[k].__union])]; return; }
     if (!k.includes('.')) { next[k] = resolved[k]; return; }
     const [top, ...rest] = k.split('.');
     const sub = rest.join('.');
@@ -292,6 +299,16 @@ export async function signOut() { await delay(); localStorage.removeItem(LS_AUTH
 // test hooks
 window.__fake = {
   dump: () => data,
+  setUser(uid, fields) {
+    data[`users/${uid}`] = encode({ ...getRaw(`users/${uid}`), ...fields });
+    persist(); notify();
+  },
+  ageAttempt(id, uid, days) {
+    const a = getRaw(`exams/${id}/attempts/${uid}`);
+    a.submittedAt = new Timestamp(a.submittedAt.toMillis() - days * 86400000);
+    data[`exams/${id}/attempts/${uid}`] = encode(a);
+    persist(); notify();
+  },
   setExamTimes(id, startMs, endMs) {
     const e = getRaw(`exams/${id}`);
     e.startAt = new Timestamp(startMs);
