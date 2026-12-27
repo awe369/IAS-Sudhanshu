@@ -137,7 +137,6 @@ export async function renderDashboard(root) {
             <div><b>${past.length}</b><span>Completed</span></div>
           </div>
         </section>
-        ${look ? countdownBand(countdown(now(), LOOKS[look])) : ''}
         <div class="iv-tabs" role="tablist">
           <button class="${tab === 'active' ? 'active' : ''}" data-tab="active">Live &amp; upcoming (${active.length})</button>
           <button class="${tab === 'past' ? 'active' : ''}" data-tab="past">Completed (${past.length})</button>
@@ -147,6 +146,7 @@ export async function renderDashboard(root) {
             <h3>${tab === 'active' ? 'No tests scheduled for you' : 'No completed tests yet'}</h3>
             <p>${tab === 'active' ? 'When the admin assigns you a test it will show up here instantly.' : 'Tests you finish will be listed here with their results.'}</p>
           </div>`}
+        ${look ? countdownBand(countdown(now(), LOOKS[look])) : ''}
       </div>`);
     $$('[data-tab]', root).forEach((b) => { b.onclick = () => { tab = b.dataset.tab; draw(); }; });
     $$('[data-look]', root).forEach((b) => { b.onclick = () => { if (b.dataset.look !== look) onLook(b.dataset.look); }; });
