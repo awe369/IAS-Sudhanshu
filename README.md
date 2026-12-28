@@ -10,7 +10,7 @@ A private online test portal: students sign up, the admin approves them, and eac
 |---|---|
 | Approve / reject / block sign-ups, sort students with tags (UPSC, PGT…) | Sign in with Google or e-mail, wait for approval |
 | Create tests two ways: **online questions (CBT)** pasted as text, or **PDF paper + OMR sheet** | See only the tests assigned to them |
-| Pick exactly who can see each test; several tests can run at the same time | Waiting room with countdown → test opens by itself |
+| Pick exactly who can see each test; several tests can run at the same time | Waiting room with countdown and the number of students online → test opens by itself |
 | Fixed time for everyone, or a flexible window | Question palette, mark for review, OMR bubbles, auto-save, resume after refresh |
 | Watch who is writing, extend time, end a test, reset or force-submit an attempt | Server-clock timer with auto-submit |
 | Automatic scoring with negative marking, CSV export, publish/hide results | Score, rank list, and answer review with explanations |

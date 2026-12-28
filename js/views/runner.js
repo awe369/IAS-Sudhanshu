@@ -5,6 +5,7 @@ import { session } from '../session.js';
 import {
   watchExam, getAttempt, watchAttempt, startAttempt, saveAttemptProgress, submitAttempt,
   getQuestions, getPaperMeta, loadPaperBytes, examPhase, attemptDeadline,
+  lobbyEnter, lobbyLeave, lobbyCount, LOBBY_BEAT_MS, LOBBY_POLL_MS,
 } from '../db.js';
 import { questionStatus, diffAnswers, adoptRemote } from '../scoring.js';
 import { drivePreviewUrl } from '../parser.js';
@@ -109,7 +110,7 @@ export async function renderRunner(root, params, ctx = {}) {
     stopTimers();
     shell(html`
       <div class="container narrow center" style="padding-top:6vh">
-        <span class="badge info">Waiting room</span>
+        <span class="badge info">Waiting room</span> <span class="badge ok hidden" id="lobby-online" role="status"></span>
         <h1 class="mt-2">${exam.title}</h1>
         <p class="muted-strong mt-1">Starts at <strong>${fmtDateTime(exam.startAt)}</strong> · ${fmtDuration(exam.durationMin * 60000)} · ${plural(exam.questionCount, 'question')}</p>
         <div class="countdown mt-4" aria-live="polite">
@@ -130,7 +131,45 @@ export async function renderRunner(root, params, ctx = {}) {
       set('#cd-s', s % 60);
     };
     tick();
+    if (stage !== 'lobby') return;
     every(tick, 250);
+    showOnline();
+  }
+
+  // "3 online": students with this waiting room open and on screen. The admin is not counted.
+  let inLobby = false; // this student is on the list
+  let beatAt = 0;
+  async function showOnline() {
+    const counted = !session.isAdmin;
+    let busy = false;
+    let off = false;
+    let polledAt = 0;
+    const step = async () => {
+      if (off || busy || stage !== 'lobby' || document.visibilityState === 'hidden') return;
+      const t = Date.now();
+      const beat = counted && t - beatAt >= LOBBY_BEAT_MS;
+      if (!beat && t - polledAt < LOBBY_POLL_MS) return;
+      busy = true;
+      try {
+        if (beat) { beatAt = t; inLobby = true; await lobbyEnter(examId, uid); }
+        polledAt = t;
+        const n = Math.max(await lobbyCount(examId), counted ? 1 : 0);
+        const el = $('#lobby-online', root);
+        if (el && stage === 'lobby') { setHTML(el, html`<span class="lobby-dot"></span>${n} online`); el.classList.remove('hidden'); }
+      } catch (err) {
+        // rules without the waiting room (not published yet): leave the number out
+        if (err?.code === 'permission-denied') { off = true; inLobby = false; $('#lobby-online', root)?.classList.add('hidden'); }
+        else logError('lobby', err);
+      } finally { busy = false; }
+    };
+    every(step, 2000);
+    step();
+  }
+  function leaveLobby() {
+    if (!inLobby || stage !== 'lobby') return;
+    inLobby = false;
+    beatAt = 0;
+    lobbyLeave(examId, uid).catch(() => {}); // not reached: the entry expires by itself
   }
 
   function instructionsBlock() {
@@ -724,7 +763,7 @@ export async function renderRunner(root, params, ctx = {}) {
 
   // ── global listeners ───────────────────────────────────────────────────────
   let unloading = false;
-  const onPageHide = () => { unloading = true; };
+  const onPageHide = () => { unloading = true; leaveLobby(); };
   const onVisibility = () => {
     if (stage !== 'running' || preview || unloading) return;
     if (document.visibilityState === 'hidden') {
@@ -821,6 +860,7 @@ export async function renderRunner(root, params, ctx = {}) {
 
   return () => {
     clearInterval(reeval);
+    leaveLobby();
     stopTimers();
     scheduleSync.cancel();
     clearTimeout(retryTimer);

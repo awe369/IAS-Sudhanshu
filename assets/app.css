@@ -364,6 +364,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .exam-card .foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: auto; }
 
 /* ── lobby ── */
+.lobby-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); display: inline-block; margin-right: 6px; }
 .countdown { display: flex; gap: 12px; justify-content: center; }
 .countdown .unit { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; min-width: 88px; padding: 16px 10px; box-shadow: var(--shadow-sm); }
 .countdown .n { font-size: 36px; font-weight: 800; font-variant-numeric: tabular-nums; }

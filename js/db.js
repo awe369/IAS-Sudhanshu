@@ -12,9 +12,10 @@
 //  exams/{examId}/review/solutions     key copy, readable after results publish
 //  exams/{examId}/review/leaderboard   ranked scores, readable after publish
 //  exams/{examId}/attempts/{uid}       a student's answers
+//  exams/{examId}/lobby/{uid}          last sign of life in the waiting room
 // ─────────────────────────────────────────────────────────────────────────────
 import {
-  db, doc, collection, getDoc, getDocs, getDocFromServer, setDoc, updateDoc, deleteDoc,
+  db, doc, collection, getDoc, getDocs, getDocFromServer, getCountFromServer, setDoc, updateDoc, deleteDoc,
   onSnapshot, query, where, serverTimestamp, deleteField, arrayUnion, Timestamp, Bytes,
 } from './firebase.js';
 import { PDF_CHUNK_BYTES, ADMIN_EMAILS } from './config.js';
@@ -26,6 +27,7 @@ const examRef = (id) => doc(db, 'exams', id);
 const contentRef = (id, name) => doc(db, 'exams', id, 'content', name);
 const keyRef = (id) => doc(db, 'exams', id, 'private', 'key');
 const reviewRef = (id, name) => doc(db, 'exams', id, 'review', name);
+const lobbyRef = (id, uid) => doc(db, 'exams', id, 'lobby', uid);
 const attemptRef = (id, uid) => doc(db, 'exams', id, 'attempts', uid);
 
 export const isAdminEmail = (email) => !!email && ADMIN_EMAILS.includes(String(email).toLowerCase());
@@ -471,10 +473,27 @@ export const watchSettings = (cb, onErr) => onSnapshot(settingsRef(), (s) => cb(
 export const saveSettings = (patch) => setDoc(settingsRef(), { ...patch, updatedAt: serverTimestamp() }, { merge: true });
 
 // ── deletion ─────────────────────────────────────────────────────────────────
+// ── waiting room: who has it open right now ──────────────────────────────────
+// Kept cheap for the free plan: one write a minute per student, and a count query instead of a live list.
+export const LOBBY_BEAT_MS = 60_000;
+export const LOBBY_POLL_MS = 30_000;
+const LOBBY_FRESH_MS = 95_000; // no sign for this long = gone
+
+export const lobbyEnter = (examId, uid) => setDoc(lobbyRef(examId, uid), { at: serverTimestamp() });
+export const lobbyLeave = (examId, uid) => deleteDoc(lobbyRef(examId, uid));
+export async function lobbyCount(examId) {
+  const s = await getCountFromServer(query(collection(db, 'exams', examId, 'lobby'), where('at', '>', Timestamp.fromMillis(now() - LOBBY_FRESH_MS))));
+  return s.data().count;
+}
+
 export async function deleteExamDeep(exam) {
   const meta = await getPaperMeta(exam.id).catch(() => null);
   const attempts = await getDocs(collection(db, 'exams', exam.id, 'attempts'));
   for (const d of attempts.docs) await deleteDoc(d.ref);
+  try {
+    const lobby = await getDocs(collection(db, 'exams', exam.id, 'lobby'));
+    for (const d of lobby.docs) await deleteDoc(d.ref);
+  } catch (e) { logError('deleteLobby', e); } // older rules: nothing was written there
   if (meta?.chunks) await deleteChunks(exam.id, meta.chunks);
   for (const name of ['questions', 'paper']) await deleteDoc(contentRef(exam.id, name)).catch(() => {});
   await deleteDoc(keyRef(exam.id)).catch(() => {});

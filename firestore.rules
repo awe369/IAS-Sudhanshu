@@ -136,6 +136,20 @@ service cloud.firestore {
         allow write: if isAdmin();
       }
 
+      // Waiting room: students leave a time stamp here so everyone can see how
+      // many are online. No names. The admin is never counted.
+      match /lobby/{uid} {
+        allow list: if isAdmin() || canSee(examDoc(examId));
+        allow create, update: if signedIn()
+          && request.auth.uid == uid
+          && !isAdmin()
+          && canSee(examDoc(examId))
+          && request.time < examDoc(examId).startAt
+          && request.resource.data.keys().hasOnly(['at'])
+          && request.resource.data.at == request.time;
+        allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      }
+
       // One attempt per student per exam; the document id is the student's uid.
       match /attempts/{uid} {
         allow get: if isAdmin() || (signedIn() && request.auth.uid == uid);

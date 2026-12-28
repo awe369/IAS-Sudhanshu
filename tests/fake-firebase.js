@@ -102,6 +102,7 @@ function childrenOf(colPath) {
 function matches(d, w) {
   const v = d?.[w.field];
   if (w.op === '==') return v === w.value;
+  if (w.op === '>') return v?.toMillis?.() > w.value.toMillis();
   if (w.op === 'array-contains') return Array.isArray(v) && v.includes(w.value);
   return false;
 }
@@ -143,6 +144,11 @@ function check(op, path, next) {
       return;
     }
     if (sub === 'review') { if (op !== 'read' || !sees || !exam.resultsPublished) throw err('permission-denied'); return; }
+    if (sub === 'lobby') {
+      if (!sees) throw err('permission-denied');
+      if (op === 'write' && (p[3] !== u.uid || (next && Date.now() >= exam.startAt.toMillis()))) throw err('permission-denied');
+      return;
+    }
     if (sub === 'attempts') {
       if (p[3] !== u.uid) throw err('permission-denied');
       if (op === 'read') return;
@@ -168,6 +174,12 @@ export async function getDocs(q) {
   let refs = childrenOf(q.path);
   if (q.wheres) refs = refs.filter((r) => q.wheres.every((w) => matches(getRaw(r.path), w)));
   return { docs: refs.map(snap), size: refs.length };
+}
+export async function getCountFromServer(q) {
+  await delay();
+  check('list', `${q.path}/x`);
+  const n = childrenOf(q.path).filter((r) => q.wheres.every((w) => matches(getRaw(r.path), w))).length;
+  return { data: () => ({ count: n }) };
 }
 export async function setDoc(ref, value, opts) {
   await delay();
