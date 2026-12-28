@@ -110,6 +110,6 @@ Each question can be English, Hindi or both. In the exam hall the student picks 
 ### Uploading questions (admin → test editor → section 3)
 1. **Excel / CSV** — download the template, fill one row per question, upload. Columns: `section, question_en, a_en..d_en, question_hi, a_hi..d_hi, answer, explanation_en, explanation_hi`. `.xlsx` is read with SheetJS (loaded on demand).
 2. **Paste text** — `Q1.` blocks; put the Hindi version after the English options, starting with `Hindi:`. `Section: Name` lines group questions. `Answer: b`, `Explanation:`, `Explanation-Hindi:`.
-3. **JSON** — for PDFs/photos: press *Copy AI prompt*, give the prompt plus your PDF to an AI, paste the JSON back.
+3. **JSON** — for PDFs/photos: press *Copy AI prompt*, give the prompt plus your PDF to an AI, then upload the `.json` file it gives (or paste the JSON).
 
 Always review the preview (EN / हिन्दी toggle) before saving. Tests: `node --test tests/unit.test.mjs` and `python3 tests/e2e.py`.

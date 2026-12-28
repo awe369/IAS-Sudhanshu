@@ -405,7 +405,7 @@ export async function renderExamEditor(root, params, ctx) {
           <ol style="margin:6px 0 0;padding-left:18px">
             <li>Press <em>Copy AI prompt</em> below.</li>
             <li>Open the AI, attach your PDF / photos, and paste the prompt.</li>
-            <li>Copy the JSON it gives and paste it in the box here, then press <em>Import JSON</em>.</li>
+            <li>Upload the JSON file it gives, or paste the JSON in the box below.</li>
           </ol>
           <div class="small mt-1">Always glance through the preview afterwards — AI can misread a word or an answer.</div>
         </div></div>
@@ -415,6 +415,13 @@ export async function renderExamEditor(root, params, ctx) {
           <button class="btn ghost" type="button" id="json-load" ${f.items.length ? '' : 'disabled'}>✎ Load current into box to edit</button>
         </div>
         ${modeBar()}
+        <label class="dropzone mt-2" id="jdz">
+          <input type="file" accept=".json,.txt,application/json,text/plain" id="json-file" class="sr-only">
+          <div style="font-size:28px">📁</div>
+          <div><strong>Click to choose your JSON file</strong> or drag it here</div>
+          <div class="small muted mt-1">.json or .txt, up to 5 MB. The questions appear in the preview below.</div>
+        </label>
+        <p class="small muted mt-3">Or paste the JSON here:</p>
         <textarea class="textarea code mt-2" id="json-raw" spellcheck="false" placeholder='[ { "question": { "en": "…", "hi": "…" }, "options": { "en": ["…","…","…","…"], "hi": [ … ] }, "answer": "a" }, … ]'>${f.jsonRaw}</textarea>
         <div class="row mt-2"><button class="btn primary" type="button" id="import-json">${f.append ? 'Add these questions' : 'Replace with this JSON'}</button><button class="btn ghost" type="button" id="json-clear">Clear box</button></div>`);
       bindModeBar(pane);
@@ -430,13 +437,36 @@ export async function renderExamEditor(root, params, ctx) {
           modal({ title: 'Copy this prompt', body: html`<textarea class="textarea code" rows="14" readonly>${AI_PROMPT}</textarea>`, actions: [{ label: 'Close', value: true, variant: 'primary' }], size: 'wide' });
         }
       };
+      const input = $('#json-file', pane);
+      const dz = $('#jdz', pane);
+      input.onchange = () => { importJsonFile(input.files[0]); input.value = ''; };
+      dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('drag'); };
+      dz.ondragleave = () => dz.classList.remove('drag');
+      dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('drag'); importJsonFile(e.dataTransfer.files[0]); };
       $('#json-raw', pane).oninput = (e) => { f.jsonRaw = e.target.value; };
       $('#import-json', pane).onclick = () => applyImport(parseJsonQuestions($('#json-raw', pane).value), `JSON`);
     }
   }
 
+  async function importJsonFile(file) {
+    if (!file) return;
+    if (!/\.(json|txt)$/i.test(file.name) && file.type !== 'application/json') { toast('Please choose a .json file.', 'warn'); return; }
+    if (file.size > 5 * 1024 * 1024) { toast('This file is larger than 5 MB. Split it into smaller files.', 'warn', 6000); return; }
+    try {
+      const text = await file.text();
+      if (!text.trim()) { toast('This file is empty.', 'warn'); return; }
+      const r = parseJsonQuestions(text);
+      if (r.error) toast(`${file.name}: ${r.error}`, 'error', 7000);
+      await applyImport(r, file.name);
+    } catch (err) {
+      logError('importJsonFile', err);
+      toast(friendlyError(err), 'error', 6000);
+    }
+  }
+
   async function importFile(file) {
     if (!file) return;
+    if (/\.json$/i.test(file.name)) { importJsonFile(file); return; }
     if (file.size > 5 * 1024 * 1024) { toast('This file is larger than 5 MB. Split it into smaller files.', 'warn', 6000); return; }
     try {
       const { rows, garbled, sheets } = await readSpreadsheet(file);
