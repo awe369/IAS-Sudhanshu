@@ -5,7 +5,7 @@ import {
   watchExam, watchAllUsers, watchAttempts, getKey, getQuestions, examPhase, attemptDeadline, setExamPublished,
   extendExam, endExamNow, adminResetAttempt, adminForceSubmit, publishResults, unpublishResults, deleteExamDeep,
 } from '../db.js';
-import { scoreAttempt, rankRows, sectionBreakdown } from '../scoring.js';
+import { scoreAttempt, rankRows, sectionBreakdown, questionStats } from '../scoring.js';
 import { langAvail, resolveLang, stemView, optView, hasOption, LANG_LABEL } from '../lang.js';
 import { OPTION_KEYS } from '../config.js';
 import { phaseBadge } from './admin-exams.js';
@@ -111,6 +111,64 @@ export async function renderExamMonitor(root, { id }) {
     });
   }
 
+  /** Finished attempts only: someone still writing would look like "not answered". */
+  const doneAnswers = () => buildRows().filter((r) => r.attempt && r.state !== 'writing').map((r) => r.attempt.answers || {});
+
+  /** Every question with what the group chose: finds hard questions and wrong answer keys. */
+  async function openAnalysis() {
+    await refreshKey();
+    const qs = await ensureQuestions();
+    const list = doneAnswers();
+    const stats = questionStats(list, key?.answers || [], exam.mode === 'cbt' ? qs.length : exam.questionCount);
+    const doubts = stats.filter((s) => s.doubt).length;
+    const av = langAvail(qs);
+    let lang = resolveLang('en', av);
+    let view = doubts ? 'doubt' : 'wrong';
+    const views = {
+      doubt: () => stats.filter((s) => s.doubt),
+      wrong: () => stats.filter((s) => s.wrong).sort((x, y) => y.wrongPct - x.wrongPct || y.wrong - x.wrong || x.i - y.i),
+      skipped: () => stats.filter((s) => s.skipped).sort((x, y) => y.skipped - x.skipped || x.i - y.i),
+      all: () => stats,
+    };
+    await modal({
+      title: 'Question analysis',
+      size: 'wide',
+      body: html`<div id="qa-box"></div>`,
+      actions: [{ label: 'Close', value: true, variant: 'primary' }],
+      onMount: (wrap, close) => {
+        const box = $('#qa-box', wrap);
+        const draw2 = () => {
+          const shown = views[view]();
+          setHTML(box, html`
+            <p class="small muted-strong">From ${plural(list.length, 'finished attempt')}.${doubts ? ` ${plural(doubts, 'answer needs', 'answers need')} a check: most students chose another option, so the answer key may be wrong.` : ''}</p>
+            <div class="row between mt-2">
+              <div class="seg qa-seg">${[['doubt', `Check answer (${doubts})`], ['wrong', 'Most wrong'], ['skipped', 'Most skipped'], ['all', 'All']].map(([v, l]) => html`<button type="button" class="${view === v ? 'active' : ''}" data-qv="${v}">${l}</button>`)}</div>
+              ${av.both && exam.mode === 'cbt' ? html`<div class="seg">${['en', 'hi', 'both'].map((l) => html`<button type="button" class="${lang === l ? 'active' : ''}" data-ql="${l}">${LANG_LABEL[l]}</button>`)}</div>` : ''}
+            </div>
+            <div class="mt-2">${shown.length ? shown.map((s) => {
+              const q = qs[s.i];
+              return html`<div class="review-item qa-item">
+                <div class="row between"><strong>Question ${s.i + 1}</strong>
+                  <span class="row" style="gap:6px">${s.doubt ? html`<span class="badge warn">Check answer</span>` : ''}${s.key ? html`<span class="badge ${s.wrongPct >= 50 ? 'bad' : ''}">${s.wrongPct}% wrong</span>` : html`<span class="badge warn">No answer set</span>`}</span></div>
+                ${q ? html`<div class="q-text mt-1" style="font-size:14.5px">${q.section ? html`<span class="badge violet" style="margin-bottom:6px">${q.section}</span>` : ''}${stemView(q, lang)}</div>` : ''}
+                <div class="qa-opts mt-2">${OPTION_KEYS.map((o, oi) => (q && !hasOption(q, oi) ? '' : html`
+                  <div class="qa-opt ${o === s.key ? 'key' : s.doubt && o === s.rival ? 'rival' : ''}">
+                    <span class="qa-fill" style="width:${list.length ? Math.round((s.picks[o] / list.length) * 100) : 0}%"></span>
+                    <span class="qa-k">${o.toUpperCase()}</span><span class="qa-t">${q ? optView(q, oi, lang) : ''}${o === s.key ? html` <span class="small" style="color:var(--ok);font-weight:700">✓ answer key</span>` : ''}</span><strong>${s.picks[o]}</strong>
+                  </div>`))}</div>
+                <p class="small muted mt-1">${s.right} right · ${s.wrong} wrong · ${s.skipped} not answered</p>
+              </div>`;
+            }) : html`<div class="empty"><p>${view === 'doubt' ? 'No doubtful answer found.' : 'No questions here.'}</p></div>`}</div>
+            <p class="small muted mt-3">To correct an answer, open <a href="#/admin/exams/${id}/edit" data-qa-edit>Edit</a>, save it, then press “Publish again” so ranks are updated.</p>`);
+          $$('[data-qv]', box).forEach((b) => { b.onclick = () => { view = b.dataset.qv; draw2(); }; });
+          $$('[data-ql]', box).forEach((b) => { b.onclick = () => { lang = b.dataset.ql; draw2(); }; });
+          $('[data-qa-edit]', box).onclick = () => close(true);
+        };
+        draw2();
+      },
+    });
+  }
+
   async function refreshKey() {
     try { key = await getKey(id); loadedKeyAt = Date.now(); } catch (err) { logError('key', err); key = { answers: [], explanations: [] }; }
   }
@@ -169,6 +227,7 @@ export async function renderExamMonitor(root, { id }) {
           <div class="row">
             <a class="btn secondary" href="#/admin/preview/${id}">Preview</a>
             <a class="btn secondary" href="#/admin/exams/${id}/edit">Edit</a>
+            <a class="btn secondary" href="#/admin/exams/${id}/copy" title="New test with the same questions and settings">Copy</a>
             ${exam.status === 'published'
               ? html`<button class="btn secondary" data-act="unpublish">Unpublish</button>`
               : html`<button class="btn primary" data-act="publish">Publish test</button>`}
@@ -219,6 +278,17 @@ export async function renderExamMonitor(root, { id }) {
               </tr>`)}</tbody></table></div>`
             : html`<div class="empty"><div class="icon">👥</div><p>No student is assigned. <a href="#/admin/exams/${id}/edit">Choose students →</a></p></div>`}
         </div>
+
+        ${submitted || rows.some((r) => r.state === 'timeout') ? (() => {
+          const done = doneAnswers();
+          const doubts = questionStats(done, key?.answers || [], exam.questionCount).filter((s) => s.doubt).length;
+          return html`<div class="section-title mt-4">Question analysis</div>
+            <div class="card card-pad row between">
+              <div style="flex:1;min-width:220px"><strong>${doubts ? html`<span style="color:var(--warn)">${plural(doubts, 'answer needs', 'answers need')} a check</span>` : 'See which questions were hard'}</strong>
+                <div class="small muted">${doubts ? 'Most students chose a different option there, so the answer key may be wrong.' : 'How many got each question wrong, and which option they chose.'}</div></div>
+              <button class="btn ${doubts ? 'primary' : 'secondary'}" data-act="analysis">Open analysis</button>
+            </div>`;
+        })() : ''}
 
         <div class="section-title mt-4">Result</div>
         <div class="card card-pad">
@@ -288,6 +358,8 @@ export async function renderExamMonitor(root, { id }) {
         return run(() => adminResetAttempt(id, b.dataset.uid), 'Attempt reset.');
       case 'reload-key':
         return run(async () => { await refreshKey(); draw(); }, 'Scores recalculated.');
+      case 'analysis':
+        return withBusy(b, openAnalysis, 'Opening…');
       case 'answers':
         return withBusy(b, () => openAnswers(b.dataset.uid), 'Opening…');
       case 'answers-csv': {

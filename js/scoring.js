@@ -37,6 +37,29 @@ export function rankRows(rows) {
   });
 }
 
+/**
+ * How a group answered each question. list: answers of every student, key: ['a', null…].
+ * doubt = at least three tried it and half or more of them agree on one other option:
+ * the key may be wrong (or the question is a real trap).
+ */
+export function questionStats(list, key, n) {
+  return Array.from({ length: n }, (_, i) => {
+    const k = key?.[i] || null;
+    const picks = { a: 0, b: 0, c: 0, d: 0 };
+    list.forEach((ans) => { const v = ans?.[i]; if (v in picks) picks[v] += 1; });
+    const tried = picks.a + picks.b + picks.c + picks.d;
+    const right = k ? picks[k] : 0;
+    const wrong = k ? tried - right : 0;
+    const rival = Object.keys(picks).filter((o) => o !== k).sort((x, y) => picks[y] - picks[x])[0];
+    return {
+      i, key: k, picks, tried, right, wrong, skipped: list.length - tried,
+      wrongPct: k && tried ? Math.round((wrong / tried) * 100) : 0,
+      rival: picks[rival] ? rival : null,
+      doubt: !!k && tried >= 3 && picks[rival] > right && picks[rival] * 2 >= tried,
+    };
+  });
+}
+
 /** Statuses for the question palette. */
 export function questionStatus(i, answers, marked, visited) {
   const ans = !!(answers && answers[i]);

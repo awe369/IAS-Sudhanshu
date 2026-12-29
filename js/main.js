@@ -35,11 +35,13 @@ const ROUTES = [
   // only for students the admin has allowed; everyone else never sees it
   { path: '/mistakes', access: 'member', view: renderMistakes, nav: 'mistakes', needs: 'mistakes' },
   { path: '/exam/:id', access: 'member', view: renderRunner, fullscreen: true },
+  { path: '/practice/:id', access: 'member', view: (root, p, ctx) => renderRunner(root, { ...p, practice: true }, ctx), fullscreen: true },
   { path: '/result/:id', access: 'member', view: renderResult, nav: 'dashboard' },
   { path: '/admin', access: 'admin', view: renderAdminHome, nav: 'admin' },
   { path: '/admin/users', access: 'admin', view: renderAdminUsers, nav: 'users' },
   { path: '/admin/exams', access: 'admin', view: renderAdminExams, nav: 'exams' },
   { path: '/admin/exams/new', access: 'admin', view: renderExamEditor, nav: 'exams' },
+  { path: '/admin/exams/:id/copy', access: 'admin', view: (root, p, ctx) => renderExamEditor(root, { copyFrom: p.id }, ctx), nav: 'exams' },
   { path: '/admin/exams/:id/edit', access: 'admin', view: renderExamEditor, nav: 'exams' },
   { path: '/admin/exams/:id', access: 'admin', view: renderExamMonitor, nav: 'exams' },
   { path: '/admin/themes', access: 'admin', view: renderAdminThemes, nav: 'themes' },

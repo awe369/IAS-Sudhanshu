@@ -39,7 +39,7 @@ export async function renderAdminExams(root) {
                 <td class="small nowrap">${fmtDateTime(e.startAt)}<div class="muted">${fmtDuration(e.durationMin * 60000)}</div></td>
                 <td class="num">${e.allowedUids.length}</td>
                 <td>${phaseBadge(e)}</td>
-                <td class="num nowrap"><a class="btn secondary sm" href="#/admin/exams/${e.id}">Open</a> <a class="btn ghost sm" href="#/admin/exams/${e.id}/edit">Edit</a></td>
+                <td class="num nowrap"><a class="btn secondary sm" href="#/admin/exams/${e.id}">Open</a> <a class="btn ghost sm" href="#/admin/exams/${e.id}/edit">Edit</a> <a class="btn ghost sm" href="#/admin/exams/${e.id}/copy" title="New test with the same questions and settings">Copy</a></td>
               </tr>`)}</tbody></table></div>`
             : html`<div class="empty"><div class="icon">📝</div><h3>No tests here</h3><p>Create your first test — paste questions or upload a PDF.</p>
                 <a class="btn primary mt-3" href="#/admin/exams/new">+ New test</a></div>`}

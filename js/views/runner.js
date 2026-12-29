@@ -4,17 +4,18 @@
 import { session } from '../session.js';
 import {
   watchExam, getAttempt, watchAttempt, startAttempt, saveAttemptProgress, submitAttempt,
-  getQuestions, getPaperMeta, loadPaperBytes, examPhase, attemptDeadline,
+  getQuestions, getPaperMeta, getReview, loadPaperBytes, examPhase, attemptDeadline,
   lobbyEnter, lobbyLeave, lobbyCount, LOBBY_BEAT_MS, LOBBY_POLL_MS,
 } from '../db.js';
-import { questionStatus, diffAnswers, adoptRemote } from '../scoring.js';
+import { questionStatus, diffAnswers, adoptRemote, scoreAttempt } from '../scoring.js';
+import { openRun, saveRun, runTimeLeft, finishRun } from '../practice.js';
 import { drivePreviewUrl } from '../parser.js';
 import { mountPdfViewer } from '../pdfviewer.js';
 import { OPTION_KEYS } from '../config.js';
 import { langAvail, resolveLang, stemView, optView, hasOption, LANG_LABEL } from '../lang.js';
 import {
   html, setHTML, $, $$, on, now, fmtClock, fmtDateTime, fmtDuration, fmtTime,
-  toast, confirmDialog, modal, friendlyError, logError, debounce, readJSON, writeJSON, store, plural, withBusy, fmtMarking,
+  toast, confirmDialog, modal, friendlyError, logError, debounce, readJSON, writeJSON, store, plural, withBusy, fmtMarking, fmtNum,
 } from '../util.js';
 
 const SYNC_DELAY_MS = 1500;
@@ -22,7 +23,11 @@ const RETRY_MS = 5000;
 
 export async function renderRunner(root, params, ctx = {}) {
   const examId = params.id;
-  const preview = !!params.preview;
+  const practice = !!params.practice; // same test again after the result: nothing is sent
+  const preview = !!params.preview || practice;
+  const backTo = practice ? `#/result/${examId}` : preview ? `#/admin/exams/${examId}` : '#/dashboard';
+  let practiceKey = null;
+  let practiceStart = 0;
   const uid = session.user.uid;
   const myName = session.profile?.name || session.user.displayName || session.user.email;
   const localKey = `portal.att.${examId}.${uid}`;
@@ -61,7 +66,7 @@ export async function renderRunner(root, params, ctx = {}) {
     setHTML(root, html`
       <div class="runner">
         <div class="runner-bar">
-          <a class="btn secondary sm" href="${preview ? `#/admin/exams/${examId}` : '#/dashboard'}">← Back</a>
+          <a class="btn secondary sm" href="${backTo}">← Back</a>
           <div class="grow"><div class="t">${exam?.title || 'Test'}</div><div class="s">${myName}</div></div>
         </div>
         <div style="flex:1;overflow:auto">${content}</div>
@@ -76,7 +81,7 @@ export async function renderRunner(root, params, ctx = {}) {
         <div class="big-icon" style="background:var(--surface)">${icon}</div>
         <h1 style="font-size:24px">${title}</h1>
         <p class="muted-strong mt-2">${text}</p>
-        <div class="row mt-3" style="justify-content:center">${actions || html`<a class="btn primary" href="${preview ? `#/admin/exams/${examId}` : '#/dashboard'}">Back to my tests</a>`}</div>
+        <div class="row mt-3" style="justify-content:center">${actions || html`<a class="btn primary" href="${backTo}">${practice ? 'Back to result' : 'Back to my tests'}</a>`}</div>
       </div>`);
   }
 
@@ -85,6 +90,10 @@ export async function renderRunner(root, params, ctx = {}) {
     if (!ctx.isCurrent?.() && ctx.isCurrent) return;
     if (examGone || !exam) {
       showMessage('🔒', 'Test not available', 'This test does not exist or is no longer assigned to you.');
+      return;
+    }
+    if (practice && !practiceKey) {
+      showMessage('🔒', 'Practice is not available', 'Practice opens after the result and the answers of a test are published.');
       return;
     }
     if (preview) { if (stage === 'loading') await beginRunning(); return; }
@@ -267,10 +276,21 @@ export async function renderRunner(root, params, ctx = {}) {
     computeDeadline();
     stage = 'running';
     drawRunner(paper);
+    if (practice && stage === 'running') savePractice();
     if (!preview) flushNow();
   }
 
   function restoreState() {
+    if (practice) {
+      let run = openRun(examId, uid);
+      if (run && runTimeLeft(run, exam.durationMin) <= 0 && !Object.keys(run.answers || {}).length) run = null; // opened once and left
+      answers = { ...(run?.answers || {}) };
+      marked = new Set(run?.marked || []);
+      visited = new Set(run?.visited?.length ? run.visited : [0]);
+      cur = Number.isInteger(run?.cur) ? run.cur : 0;
+      practiceStart = run?.startedAt || now();
+      return;
+    }
     if (preview) return;
     const fromServer = attempt || {};
     answers = { ...(fromServer.answers || {}) };
@@ -295,7 +315,7 @@ export async function renderRunner(root, params, ctx = {}) {
   }
 
   function computeDeadline() {
-    deadline = preview ? now() + exam.durationMin * 60000 : attemptDeadline(exam, attempt);
+    deadline = practice ? practiceStart + exam.durationMin * 60000 : preview ? now() + exam.durationMin * 60000 : attemptDeadline(exam, attempt);
   }
 
   function snapshot() {
@@ -323,17 +343,20 @@ export async function renderRunner(root, params, ctx = {}) {
       offline: '⚠ <span class="txt">Offline — saved on this device</span>',
       error: '⚠ <span class="txt">Not synced — retrying</span>',
       preview: '<span class="txt">Preview — nothing is saved</span>',
+      practice: '<span class="txt">Practice</span>',
     };
     el.innerHTML = map[kind] || '';
   }
 
   function changed() {
     changeSeq += 1;
+    if (practice) savePractice();
     if (preview) return;
     writeJSON(localKey, { ...snapshot(), base: { ...base }, cur, savedAt: now(), startedAt: attempt?.startedAt ?? null });
     setSaveState(navigator.onLine ? 'saving' : 'offline');
     scheduleSync();
   }
+  const savePractice = () => saveRun(examId, uid, { ...snapshot(), cur, startedAt: practiceStart });
   const scheduleSync = debounce(() => sync(), SYNC_DELAY_MS);
 
   async function sync() {
@@ -388,7 +411,7 @@ export async function renderRunner(root, params, ctx = {}) {
           <button class="btn secondary sm" id="fs-btn" title="Full screen" aria-label="Full screen">⛶</button>
           <button class="btn danger sm" id="submit-top">Submit</button>
         </div>
-        ${preview ? html`<div class="preview-banner">Admin preview — answers are not saved and the timer is only for show.</div>` : ''}
+        ${practice ? html`<div class="preview-banner">Practice — your real score and rank do not change.</div>` : preview ? html`<div class="preview-banner">Admin preview — answers are not saved and the timer is only for show.</div>` : ''}
         <div class="mobile-switch">
           <button class="active" data-pane="main">${omr ? 'Question paper' : 'Question'}</button>
           <button data-pane="side">${omr ? 'Answer sheet' : 'All questions'} (<span data-answered>0</span>/${count})</button>
@@ -407,7 +430,7 @@ export async function renderRunner(root, params, ctx = {}) {
         </div>
       </div>`);
 
-    setSaveState(preview ? 'preview' : 'saved');
+    setSaveState(practice ? 'practice' : preview ? 'preview' : 'saved');
 
     // pane switch (phones)
     $$('.mobile-switch [data-pane]', root).forEach((b) => {
@@ -653,6 +676,7 @@ export async function renderRunner(root, params, ctx = {}) {
       if (!warned.five && left <= 5 * 60000 && left > 4 * 60000) { warned.five = true; toast('5 minutes left.', 'warn', 5000); }
       if (!warned.one && left <= 60000 && left > 50000) { warned.one = true; toast('1 minute left. Your test will be submitted automatically.', 'warn', 6000); }
       if (left <= 0 && stage === 'running') {
+        if (practice) { finishPractice(true); return; }
         if (preview) { stopTimers(); toast('Preview time over.'); return; }
         finish(true);
       }
@@ -694,8 +718,36 @@ export async function renderRunner(root, params, ctx = {}) {
       title: 'Submit test?', okLabel: 'Submit now', cancelLabel: 'Keep working',
     });
     if (!ok) return;
+    if (practice) { finishPractice(false); return; }
     if (preview) { toast('Preview finished.'); location.hash = `#/admin/exams/${examId}`; return; }
     finish(false);
+  }
+
+  function finishPractice(auto) {
+    if (stage !== 'running') return;
+    stage = 'done';
+    stopTimers();
+    document.querySelector('.modal-backdrop [data-close]')?.click();
+    finishRun(examId, uid, answers);
+    const sc = scoreAttempt(answers, practiceKey, exam.marksCorrect, exam.marksWrong);
+    const real = attempt ? scoreAttempt(attempt.answers, practiceKey, exam.marksCorrect, exam.marksWrong).score : null;
+    const diff = real == null ? 0 : sc.score - real;
+    shell(html`
+      <div class="status-page">
+        <div class="big-icon" style="background:var(--ok-soft)">🎯</div>
+        <h1 style="font-size:26px">${auto ? 'Time is up' : 'Practice finished'}</h1>
+        <p class="muted-strong mt-2">${exam.title}</p>
+        <div class="grid cols-2 mt-3">
+          <div class="card stat"><div class="label">Practice score</div><div class="value">${fmtNum(sc.score)} / ${fmtNum(sc.maxScore)}</div>
+            ${real == null ? '' : html`<div class="hint">${Math.abs(diff) < 0.005 ? 'Same as' : `${fmtNum(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than`} in the real test</div>`}</div>
+          <div class="card stat"><div class="label">Correct / wrong</div><div class="value">${sc.correct} / ${sc.wrong}</div><div class="hint">${sc.unattempted} not answered</div></div>
+        </div>
+        <p class="muted mt-3">Your real score and rank have not changed.</p>
+        <div class="row mt-3" style="justify-content:center">
+          <a class="btn secondary" href="#/result/${examId}">Back to result</a>
+          <a class="btn primary" href="#/result/${examId}?practice=1">See my answers</a>
+        </div>
+      </div>`);
   }
 
   async function finish(auto) {
@@ -803,7 +855,7 @@ export async function renderRunner(root, params, ctx = {}) {
     if (!e) { if (stage === 'running') finish(true); else decide(); return; }
     if (stage === 'running') {
       computeDeadline();
-      if (e.endAt !== prevEnd || e.durationMin !== prevDur) {
+      if (!practice && (e.endAt !== prevEnd || e.durationMin !== prevDur)) {
         const diff = e.endAt - prevEnd;
         toast(diff > 0 ? 'The admin extended the time.' : 'The admin changed the end time.', 'warn', 5000);
       }
@@ -848,6 +900,13 @@ export async function renderRunner(root, params, ctx = {}) {
   });
   firstExam = false;
 
+  if (practice && exam?.resultsPublished) {
+    try {
+      const [{ solutions }, mine] = await Promise.all([getReview(examId), getAttempt(examId, uid)]);
+      attempt = mine; // only to compare the score at the end
+      if (mine && !solutions.hidden && solutions.answers?.some(Boolean)) practiceKey = solutions.answers;
+    } catch (err) { logError('practice', err); }
+  }
   if (!preview && exam) {
     try { attempt = await getAttempt(examId, uid); } catch (err) { logError('getAttempt', err); }
   }

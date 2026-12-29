@@ -319,6 +319,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 14px; }
   opacity: 0; transition: opacity .18s;
 }
 .modal-backdrop.show { opacity: 1; }
+.modal-backdrop { grid-template-columns: minmax(0, 1fr); } /* a wide table must scroll inside, not push the buttons off a phone */
 .modal {
   width: min(480px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column;
   background: var(--surface); border-radius: 16px; box-shadow: var(--shadow-lg); transform: translateY(8px) scale(.98); transition: transform .18s;
@@ -1200,3 +1201,18 @@ body.look-pgt {
 .neg-sum { display: flex; flex-wrap: wrap; gap: 18px 44px; }
 .neg-lost { color: var(--bad); }
 @media (max-width: 560px) { .mk-top .btn { width: 100%; margin: 0; } }
+
+/* ── question analysis (admin) ── */
+.qa-seg { flex-wrap: wrap; }
+.qa-opts { display: grid; gap: 6px; }
+.qa-opt { position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; font-size: 14px; }
+.qa-opt > * { position: relative; }
+.qa-opt .qa-fill { position: absolute; inset: 0 auto 0 0; background: var(--surface-2); }
+.qa-opt .qa-k { font-weight: 700; }
+.qa-opt .qa-t { flex: 1; min-width: 0; }
+.qa-opt.key { border-color: var(--ok); }
+.qa-opt.key .qa-fill { background: var(--ok-soft); }
+.qa-opt.rival { border-color: var(--warn); }
+.qa-opt.rival .qa-fill { background: var(--warn-soft); }
+@media (max-width: 480px) { .prac-table th, .prac-table td { padding-left: 10px; padding-right: 10px; } .prac-table th { letter-spacing: 0; } }
+@media (max-width: 760px) { .card-head { flex-wrap: wrap; } .card-head .seg { flex-wrap: wrap; max-width: 100%; } } /* review filters stay on the screen */

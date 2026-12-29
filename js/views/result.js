@@ -3,9 +3,10 @@ import { getExam, getReview, getAttempt, getQuestions, getPaperMeta, loadPaperBy
 import { mountPdfViewer } from '../pdfviewer.js';
 import { drivePreviewUrl } from '../parser.js';
 import { scoreAttempt, sectionBreakdown, negativeReport } from '../scoring.js';
+import { openRun, runTimeLeft, practiceRuns } from '../practice.js';
 import { OPTION_KEYS } from '../config.js';
 import { langAvail, resolveLang, stemView, optView, hasOption, expView, LANG_LABEL } from '../lang.js';
-import { html, setHTML, $, $$, fmtNum, fmtDateTime, logError, fmtMarking, readJSON, writeJSON,
+import { html, setHTML, $, $$, fmtNum, fmtDateTime, logError, fmtMarking, readJSON, writeJSON, fmtDuration, confirmDialog,
 } from '../util.js';
 
 export async function renderResult(root, { id }) {
@@ -71,6 +72,31 @@ export async function renderResult(root, { id }) {
       </div>`;
   }
 
+  // practice runs of this test, kept on this device
+  const canPractise = !!attempt && !!key && key.some(Boolean);
+  const runs = canPractise ? practiceRuns(id, uid) : [];
+  const runScores = runs.map((r) => scoreAttempt(r.answers, key, exam.marksCorrect, exam.marksWrong));
+  let shownRun = /[?&]practice=1/.test(location.hash) && runs.length ? 0 : -1; // -1 = the real test
+  const shownAnswers = () => (shownRun < 0 ? attempt.answers : runs[shownRun].answers);
+  const running = canPractise ? openRun(id, uid) : null;
+  const resume = !!running && runTimeLeft(running, exam.durationMin) > 0;
+  function practiceCard() {
+    if (!canPractise) return '';
+    return html`
+      <div class="card mt-3" id="practice">
+        <div class="card-pad row between">
+          <div style="flex:1;min-width:220px"><h3>Practise this test again</h3>
+            <p class="small muted-strong mt-1">Same questions, same time (${fmtDuration(exam.durationMin * 60000)}). Your real score and rank stay as they are.</p></div>
+          <button class="btn primary" type="button" id="prac-start">${resume ? 'Continue practice' : 'Start practice'}</button>
+        </div>
+        ${runs.length ? html`<div class="table-wrap"><table class="table prac-table">
+          <thead><tr><th>Practice</th><th class="num">Score</th><th class="num">Correct</th><th class="num">Wrong</th></tr></thead>
+          <tbody>${runs.map((r, i) => html`<tr><td class="small">${fmtDateTime(r.at)}<br><button class="btn ghost sm" type="button" data-run="${i}" style="margin-left:-10px">See answers</button></td><td class="num"><strong>${fmtNum(runScores[i].score)}</strong></td>
+            <td class="num">${runScores[i].correct}</td><td class="num">${runScores[i].wrong}</td></tr>`)}</tbody></table></div>
+          <p class="small muted" style="padding:0 20px 16px">Practice scores are kept on this device only (last 10).</p>` : ''}
+      </div>`;
+  }
+
   let filter = 'all';
   const split = exam.mode === 'omr' && !!key && !!attempt; // PDF test: show the paper beside the review
   const av = langAvail(questions);
@@ -82,7 +108,7 @@ export async function renderResult(root, { id }) {
     const list = [];
     for (let i = 0; i < n; i++) {
       const k = key[i] || null;
-      const a = attempt.answers[i] || null;
+      const a = shownAnswers()[i] || null;
       const status = !k ? 'dropped' : !a ? 'skipped' : a === k ? 'correct' : 'wrong';
       if (filter !== 'all' && filter !== status) continue;
       list.push({ i, k, a, status });
@@ -149,6 +175,7 @@ export async function renderResult(root, { id }) {
             </div>
           </div>` : html`<div class="alert info">You did not attempt this test, so only the rank list is shown.</div>`}
         ${attempt ? negativeCard() : ''}
+        ${practiceCard()}
 
         <div class="section-title mt-4">Rank list</div>
         <div class="card">
@@ -163,7 +190,8 @@ export async function renderResult(root, { id }) {
         </div>
 
         ${attempt ? html`
-          <div class="section-title mt-4">Answer review</div>
+          <div class="section-title mt-4" id="review-title">Answer review${shownRun < 0 ? '' : ` · practice of ${fmtDateTime(runs[shownRun].at)}`}</div>
+          ${shownRun < 0 ? '' : html`<p class="mt-1" style="margin-bottom:12px"><button class="btn secondary sm" type="button" data-run="-1">Show my real test answers</button></p>`}
           ${key ? html`
             <div class="${split ? 'review-split' : ''}">
             ${split ? html`<div class="card rv-paper-card"><div class="card-head"><h3>Question paper</h3><span class="small muted">scroll to find question numbers</span></div><section class="paper-pane rv-paper" id="rv-paper"><div class="paper-tools"></div><div class="paper-scroll"><div class="paper-msg"><span class="spinner"></span><p class="mt-2">Loading paper…</p></div></div></section></div>` : ''}
@@ -178,6 +206,20 @@ export async function renderResult(root, { id }) {
               <div id="review">${reviewList()}</div>
             </div></div>` : html`<div class="alert info">The admin has chosen not to show the answer key for this test.</div>`}` : ''}
       </div>`);
+    const start = $('#prac-start', root);
+    if (start) start.onclick = async () => {
+      if (!resume && !(await confirmDialog(`The timer of ${fmtDuration(exam.durationMin * 60000)} starts at once. Your real score and rank will not change.`, { title: 'Start practice?', okLabel: 'Start' }))) return;
+      location.hash = `#/practice/${id}`;
+    };
+    $$('[data-run]', root).forEach((b) => {
+      b.onclick = () => {
+        shownRun = Number(b.dataset.run);
+        filter = 'all';
+        draw();
+        if (split) loadReviewPaper();
+        $('#review-title', root)?.scrollIntoView({ block: 'start' });
+      };
+    });
     $$('[data-lang]', root).forEach((b) => {
       b.onclick = () => { lang = b.dataset.lang; writeJSON('portal.lang', lang); draw(); };
     });
@@ -192,6 +234,7 @@ export async function renderResult(root, { id }) {
 
   draw();
   if (split) loadReviewPaper();
+  if (shownRun >= 0) $('#review-title', root)?.scrollIntoView({ block: 'start' });
 
   async function loadReviewPaper() {
     const pane = $('#rv-paper', root);

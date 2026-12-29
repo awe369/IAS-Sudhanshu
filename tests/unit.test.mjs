@@ -499,3 +499,13 @@ test('negative marking: cost per subject, dearest first', async () => {
   assert.equal(r.breakEven, 25);
   assert.deepEqual(r.sections.map((s) => [s.name, s.lost, s.net]), [['H', 2.64, -0.64], ['P', 0.66, 9.34]]);
 });
+
+test('question analysis: counts, wrong share, and doubtful keys', async () => {
+  const { questionStats } = await import('../js/scoring.js');
+  const list = [{ 0: 'b', 1: 'a' }, { 0: 'b', 1: 'a' }, { 0: 'b', 1: 'c' }, { 0: 'a' }];
+  const [q1, q2, q3] = questionStats(list, ['a', 'a', null], 3);
+  assert.deepEqual([q1.right, q1.wrong, q1.skipped, q1.wrongPct, q1.rival, q1.doubt], [1, 3, 0, 75, 'b', true]);
+  assert.deepEqual([q2.right, q2.wrong, q2.skipped, q2.doubt], [2, 1, 1, false]);
+  assert.deepEqual([q3.key, q3.tried, q3.doubt], [null, 0, false]);
+  assert.equal(questionStats([{ 0: 'b' }, { 0: 'b' }], ['a'], 1)[0].doubt, false); // two students are too few
+});

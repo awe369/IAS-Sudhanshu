@@ -2,7 +2,7 @@
 //  Create / edit a test.
 // ─────────────────────────────────────────────────────────────────────────────
 import {
-  getExam, getQuestions, getKey, getPaperMeta, watchAllUsers, newExamId, saveExamDoc,
+  getExam, getQuestions, getKey, getPaperMeta, loadPaperBytes, watchAllUsers, newExamId, saveExamDoc,
   saveQuestions, saveKey, uploadPaper, setDrivePaper, examPhase, isAdminEmail,
 } from '../db.js';
 import {
@@ -47,6 +47,8 @@ Answer: b`;
 export async function renderExamEditor(root, params, ctx) {
   const editingId = params.id || null;
   const isNew = !editingId;
+  const sourceId = editingId || params.copyFrom || null; // copyFrom: a new test filled from an old one
+  let copiedFrom = '';
 
   // ── load ─────────────────────────────────────────────────────────────────
   let existing = null;
@@ -82,16 +84,16 @@ export async function renderExamEditor(root, params, ctx) {
     omrKey: new Array(100).fill(null),
   };
 
-  if (!isNew) {
-    existing = await getExam(editingId);
+  if (sourceId) {
+    existing = await getExam(sourceId);
     if (!existing) {
       setHTML(root, html`<div class="status-page"><h2>Test not found</h2><a class="btn primary mt-3" href="#/admin/exams">Back to tests</a></div>`);
       return undefined;
     }
     const [items, key, meta] = await Promise.all([
-      existing.mode === 'cbt' ? getQuestions(editingId) : Promise.resolve([]),
-      getKey(editingId),
-      existing.mode === 'omr' ? getPaperMeta(editingId) : Promise.resolve(null),
+      existing.mode === 'cbt' ? getQuestions(sourceId) : Promise.resolve([]),
+      getKey(sourceId),
+      existing.mode === 'omr' ? getPaperMeta(sourceId) : Promise.resolve(null),
     ]);
     paperMeta = meta;
     Object.assign(f, {
@@ -124,6 +126,22 @@ export async function renderExamEditor(root, params, ctx) {
       if (meta?.source === 'drive') { f.paperSource = 'drive'; f.driveUrl = `https://drive.google.com/file/d/${meta.driveId}/view`; }
     }
   }
+  if (isNew && existing) {
+    // a copy: everything stays except the title, the date, and the results
+    copiedFrom = existing.title;
+    f.title = `${existing.title.slice(0, 113)} (copy)`;
+    const span = existing.endAt - existing.startAt;
+    f.startAt = roundedFuture();
+    f.endAt = f.startAt + span;
+    if (paperMeta?.source === 'upload') {
+      try { f.file = new File([await loadPaperBytes(sourceId, paperMeta)], paperMeta.fileName || 'paper.pdf', { type: 'application/pdf' }); } catch (err) {
+        logError('copyPaper', err);
+        toast('The PDF could not be copied. Please choose it again in section 3.', 'warn', 7000);
+      }
+    }
+    paperMeta = null;
+    existing = null;
+  }
   if (!ctx.isCurrent()) return undefined;
 
   let users = [];
@@ -138,10 +156,11 @@ export async function renderExamEditor(root, params, ctx) {
     <div class="container" style="max-width:980px">
       <div class="breadcrumb"><a href="#/admin/exams">Tests</a> / ${isNew ? 'New test' : html`<a href="#/admin/exams/${editingId}">${existing.title}</a> / Edit`}</div>
       <div class="page-head">
-        <div><h1>${isNew ? 'Create a test' : 'Edit test'}</h1>
+        <div><h1>${copiedFrom ? 'Copy a test' : isNew ? 'Create a test' : 'Edit test'}</h1>
           <p class="sub">${isNew ? 'Fill the sections below. You can save it as a draft and publish later.' : `Status: ${existing.status === 'published' ? 'Published' : 'Draft'}`}</p></div>
       </div>
       ${phase === 'live' || phase === 'ended' ? html`<div class="alert warn mb-3" style="margin-bottom:16px">This test has already ${phase === 'live' ? 'started' : 'ended'}. Changing questions or the answer key changes everyone's results. Changing the schedule affects students who are writing it right now.</div>` : ''}
+      ${copiedFrom ? html`<div class="alert info" id="copy-note" style="margin-bottom:16px"><div>Copied from <strong>${copiedFrom}</strong>: questions, answers, marking and students are filled in. Check the <strong>title, date and students</strong>, then save. The old test is not changed.</div></div>` : ''}
       <div id="errors"></div>
 
       <div class="card">

@@ -31,6 +31,12 @@ A private online test portal: students sign up, the admin approves them, and eac
 
 Tap a tag in the test editor and students who get that tag later receive the test too, until it ends. Students you untick stay out, and removing a tag does not take a test away. The adding is done by the admin's browser: at once when the admin tags someone, otherwise when the admin next opens the portal.
 
+## Practice, analysis and copies
+
+- **Practise again:** once a result with visible answers is published, everyone who wrote the test can start it again from the result page. Practice runs stay on the student's device (`js/practice.js`); score, rank and Firestore are not touched.
+- **Question analysis** on a test's page shows how many got each question wrong and what they chose. "Check answer" marks questions where at least three tried and half or more agree on another option than the key.
+- **Copy** makes a new test with the same questions, key, marking, PDF and students. Only the title and date change; attempts and results stay with the old test.
+
 ## Mistake notebook
 
 Off for everyone until the admin switches it on under **Students → Mistake notebook** (or for all students with a tag). Without it there is no menu entry and `#/mistakes` leads home. It collects wrong answers from published online tests with a visible answer key (not PDF tests) and repeats them after 1, 7 and 21 days. Progress is stored in `users/{uid}/study/mistakes`; until the current `firestore.rules` are published it stays on the student's device.
